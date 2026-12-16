@@ -12,7 +12,9 @@
 #
 # The Case tab: the WP4 feed typed into the form (numbers, the ash error), an
 # example case opened, changed and saved with Save as (the native dialog is
-# answered by the test), the page reloaded, and a case added to the queue.
+# answered by the test), the page reloaded, and a case added to the queue. The
+# Queue tab: that run's card and log, the number of workers, and a long run
+# cancelled while every worker is busy (the Case tab must still answer).
 
 const SELFTEST_FAILED = Ref(false)
 
@@ -54,9 +56,10 @@ const SELFTEST_JS = raw"""
     check('icons render as glyphs (Material Icons font loaded)',
           document.fonts.check('24px "Material Icons"') && widths.every(w => w > 0 && w < 30), 'icon widths ' + widths.join(', ') + ' px');
 
-    // tab switching (Case: the case editor, or its "Starting" line; the others: placeholders)
+    // tab switching (Case: the case editor, or its "Starting" line; Queue: its screen; the others: placeholders)
     let switched = [];
     const shows = (p, name) => name === 'Case' ? !!$('[data-mark="case-tab"], .htg-case-starting', p)
+                             : name === 'Queue' ? !!$('[data-mark="queue-tab"]', p)
                                                : p.textContent.includes('The ' + name + ' tab is not in the Julia version yet.');
     for (const name of ['Queue', 'Results', 'Compare', 'Species', 'Case']) {
       click(tabs.find(t => t.textContent.includes(name)));
@@ -198,6 +201,74 @@ const CASE_QUEUE_JS = case_js(raw"""
     check('Case tab: Add to queue opens the Queue tab', w >= 0, ($('.q-tab--active .q-tab__label') || {}).innerText);
 """)
 
+# The card of a finished run (the one just queued from the Case tab), its log, the workers.
+queue_js(id, points, limit) = case_js("""
+    const card = () => \$('[data-run="$id"]');
+    const mark = m => (\$('[data-mark="' + m + '"]', card()) || {}).textContent?.trim() ?? '';
+    const w = await waitFor(() => mark('run-status') === 'done', 5000);
+    check('Queue tab: the queued case is the first card, done', w >= 0 && \$('[data-run]') === card() && mark('run-title') === '#$id new_case',
+          mark('run-title') + ' ' + mark('run-status'));
+    check('Queue tab: points, time and folder', /^$points of $points points · \\d+ s · saved in .*new_case-/.test(mark('run-text')), mark('run-text'));
+    check('Queue tab: no Cancel on a finished run', !\$('[data-mark="run-cancel"]', card()), '');
+    click(\$('[data-mark="run-log"] .q-item', card()));
+    const l = await waitFor(() => \$('.htg-log', card()).textContent.includes('results saved to'), 5000);
+    const lines = \$('.htg-log', card()).textContent.trim().split('\\n');
+    check('Queue tab: the log opens', l >= 0 && lines.length === $points + 1, lines.length + ' lines: ' + lines[0]);
+    const table = () => \$('[data-mark="queue-workers"]');
+    const hidden = !table() || table().offsetParent === null;
+    click(\$('[data-mark="queue-workers-section"] .q-item'));
+    const o = await waitFor(() => table() && table().offsetParent !== null, 5000);
+    check('Queue tab: the worker table is below the runs, collapsed, and opens', hidden && o >= 0 &&
+          table().getBoundingClientRect().top >= card().getBoundingClientRect().bottom, '');
+    const rows = () => \$\$('[data-mark="queue-workers"] tbody tr').map(r => r.innerText.trim());
+    check('Queue tab: one row per worker', rows().length === $limit && input('queue.workers').value === '$limit', rows().length + ' rows, field ' + input('queue.workers').value);
+    const apply = async n => { const el = input('queue.workers'); el.focus(); el.value = n; el.dispatchEvent(new Event('input', {bubbles: true}));
+                               await sleep(100); click(button('queue-apply')); };
+    await apply('1');
+    const one = await waitFor(() => rows().length === 1, 5000);
+    const said = \$\$('.q-notification').map(n => n.innerText.trim()).join(' | ');
+    check('Queue tab: 1 worker applied', one >= 0 && said.includes('Using 1 worker'), rows().length + ' rows; ' + said);
+    await apply('999');
+    const all = await waitFor(() => rows().length === $limit && input('queue.workers').value === '$limit', 5000);
+    check('Queue tab: more than the limit gives the limit', all >= 0, rows().length + ' rows, field ' + input('queue.workers').value);
+""")
+
+# A long run with every worker busy: progress, the Case tab still answers, Cancel.
+queue_busy_js(id) = case_js("""
+    const card = () => \$('[data-run="$id"]');
+    const mark = m => (\$('[data-mark="' + m + '"]', card()) || {}).textContent?.trim() ?? '';
+    const w = await waitFor(() => mark('run-status') === 'running' && !mark('run-text').startsWith('0 of'), 15000);
+    const row = \$('[data-mark="queue-workers"] tbody tr').innerText.trim();
+    check('Queue tab: a running case shows its progress', w >= 0 && \$('[data-run]') === card(), mark('run-text'));
+    check('Queue tab: a busy worker shows its point', /busy\\s+long_run\\s+T = [\\d.]+ .C, P = [\\d.]+ /.test(row), row.replace(/\\s+/g, ' '));
+    M().caseOp('edit', 'solver.starts', 'x');
+    const t = await waitFor(() => (M().case_view.errors || {})['solver.starts'], 20000);
+    const busy = \$\$('[data-mark="queue-workers"] tbody tr').filter(r => r.innerText.includes('busy')).length;
+    check('Case tab answers while the workers are busy', t >= 0 && t < 3000 && mark('run-status') === 'running', t + ' ms, ' + busy + ' busy');
+    M().caseOp('edit', 'solver.starts', '1');
+    click(\$('[data-mark="run-cancel"]', card()));
+    const c = await waitFor(() => mark('run-status') === 'cancelled', 20000);
+    check('Queue tab: Cancel', c >= 0 && !\$('[data-mark="run-cancel"]', card()), 'after ' + c + ' ms: ' + mark('run-text'));
+    click(\$('[data-mark="run-results"]', card()));
+    const r = await waitFor(() => (\$('.q-tab--active .q-tab__label') || {}).innerText === 'RESULTS', 5000);
+    check('Queue tab: Results opens the Results tab', r >= 0, (\$('.q-tab--active .q-tab__label') || {}).innerText);
+    click(\$\$('.q-tab').find(t => t.textContent.includes('Queue')));
+    await sleep(300);
+""")
+
+"""The Queue tab in the window, after a case was queued from the Case tab and has finished."""
+function queue_selftest(win, results)
+    state = STATE[]
+    r = last(state.pool.runs)
+    append!(results, run(win, queue_js(r.id, r.total, worker_limit())))
+    # independent points, many more than are solved in the test
+    c = load_case(HTGEquilibrium.CASE_TEMPLATE)
+    c.name, c.continuation = "long_run", false
+    c.temperature_C, c.pressure_bar = collect(250.0:0.5:449.5), collect(200.0:10.0:290.0)
+    append!(results, run(win, queue_busy_js(submit(state, c).id)))
+    return results
+end
+
 """The Case tab in the window: the WP4 feed, open, change, Save as, reload; Add to queue when the pool runs."""
 function case_selftest(app, win, results; queue)
     state = STATE[]
@@ -233,6 +304,7 @@ function case_selftest(app, win, results; queue)
         finished = wait_until(() -> !isempty(new_runs()) && all(w -> w["state"] == "idle", status(state.pool)["workers"]); timeout=120)
         report!(results, "Case tab: the queued case runs (5 points, saved below the results folder)", finished,
                 join(new_runs(), ", "))
+        finished && queue_selftest(win, results)
     end
     rm(dir; recursive=true, force=true)
     return results

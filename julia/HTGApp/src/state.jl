@@ -118,14 +118,15 @@ end
 
 Load the model and start the worker pool (Python did this before opening the
 window; the app now runs it in a background task). `workers`: worker threads
-(default `default_workers()`; at most the threads Julia has). Errors are kept
+(default `default_workers()`; at most the threads Julia has, less one for the
+app itself: `worker_limit`). Errors are kept
 in `state.problem` and printed.
 """
 function load!(state::State; workers=nothing, model_args=Dict{String,Any}(), warm_up=true, out::IO=stdout)
     try
         model = load_model_from_args(OrderedDict{String,Any}(String(k) => v for (k, v) in model_args))
         use_model!(state, model)
-        n = workers === nothing ? default_workers() : worker_threads(workers, out)
+        n = min(workers === nothing ? default_workers() : worker_threads(workers, out), worker_limit())
         pool = WorkerPool(n; model, warm_up)
         println(out, "Starting $n worker thread(s) (the first results take about a minute while Julia compiles)")
         flush(out)
