@@ -183,7 +183,10 @@ function case_event!(model, event)
             end
         elseif op == "queue"
             run = lock(() -> queue!(ed), ed.lock)
-            run === nothing || (model.tab[] = "queue")
+            if run !== nothing
+                push_queue!(model)   # the new run is the first card
+                model.tab[] = "queue"
+            end
         elseif op == "check"
             check!(model, ed)
         else
@@ -666,6 +669,9 @@ caseEdit(key, value) {
 },
 caseOp(op, ...args) {
   this.handle_event({op: op, args: args}, 'case_op');
+},
+queueOp(op, ...args) {
+  this.handle_event({op: op, args: args}, 'queue_op');
 },
 caseFilter(val, update, id, list) {
   update(() => {

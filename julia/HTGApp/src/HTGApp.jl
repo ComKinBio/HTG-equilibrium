@@ -32,12 +32,13 @@ include("state.jl")      # State, worker_summary, output_folder, load!
 include("editor.jl")     # CaseEditor: the Case tab's form without the page
 include("page.jl")       # the page: header, status line, tabs; offline icon font
 include("case_tab.jl")   # the Case tab on the page (one CaseEditor per page)
+include("queue_tab.jl")  # the Queue tab: worker pool and run progress
 include("window.jl")     # can Electron open a window? (else the browser)
 include("shell.jl")      # server, window, native dialogs, life cycle (run_app)
 include("selftest.jl")   # HTG_SELFTEST=1: checks in the window
 include("cli.jl")        # htg gui: main (@main)
 
-# Compile the Case tab's code into the package image. Otherwise the first page
+# Compile the Case and Queue tabs' code into the package image. Otherwise the first page
 # compiles it while the solver's warm-up compiles (about a minute), and the
 # Case tab stays empty until both are done.
 if ccall(:jl_generating_output, Cint, ()) == 1
@@ -54,6 +55,19 @@ if ccall(:jl_generating_output, Cint, ()) == 1
         JSON.json(form_view(ed))
         write!(ed, joinpath(dir, "case.toml"))
         case_tab_html()
+        queue_tab_html()
+        # a pool with a worker and two runs, never started
+        use_model!(state, load_model(; user_data=nothing))
+        pool = state.pool = WorkerPool(1; model=state.model, warm_up=false)
+        pool.started = true
+        pool.workers[0] = HTGEquilibrium.PoolWorker(0, "busy", nothing, false, "", false, nothing)
+        runs = [submit(state, load_case(HTGEquilibrium.CASE_TEMPLATE)) for _ in 1:2]
+        runs[1].started = time()
+        push!(runs[1].log, "line")
+        status_text(state)
+        apply_workers!(state, "1")
+        cancel_run!(state, runs[2].id)
+        JSON.json(queue_view(state, [runs[1].id]))
         rm(dir; recursive=true, force=true)
     end
 end
