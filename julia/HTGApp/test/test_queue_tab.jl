@@ -33,6 +33,7 @@ idle_pool(model) = (pool = WorkerPool(1; model, warm_up=false, chain_solver=stan
         @test run_text(done, joinpath(dir, "results")) == "13 of 13 points, 1 failed · 4.0 min"   # nothing saved
         write(joinpath(folder, "summary.csv"), "T_C\n")
         @test run_text(done, joinpath(dir, "results")) == "13 of 13 points, 1 failed · 4.0 min · saved in $(joinpath("results", "manure-1"))"
+        @test workers_caption(19) == "Number of points solved at the same time (maximum 19). Allowing more workers increases memory usage."
         # one thread is kept for the app
         @test worker_limit(20) == 19 && worker_limit(2) == 1 && worker_limit(1) == 1
     end
@@ -53,7 +54,7 @@ idle_pool(model) = (pool = WorkerPool(1; model, warm_up=false, chain_solver=stan
         case.name = "second"
         second = submit(state, case)
         v = queue_view(state)
-        @test [c["title"] for c in v["runs"]] == ["#$(second.id) second", "#$(first_run.id) $(first_run.name)"]   # newest first
+        @test [c["title"] for c in v["runs"]] == ["#2 second", "#1 $(first_run.name)"]   # newest first
         card = v["runs"][1]
         @test card["status"] == "queued" && card["colour"] == "orange" && card["progress"] == 0 && !card["finished"]
         @test card["text"] == "0 of $(second.total) points" && !card["log_open"] && card["log"] == ""
@@ -89,6 +90,8 @@ idle_pool(model) = (pool = WorkerPool(1; model, warm_up=false, chain_solver=stan
     @testset "page markup" begin
         html = queue_tab_html()
         @test occursin(QUEUE_EMPTY, html)
+        # the runs first, then the collapsed worker table
+        @test findfirst("data-run", html)[1] < findfirst("queue-workers-section", html)[1] < findfirst("<q-table", html)[1]
         for word in ("label=\"Workers\"", "label=\"Apply\"", "label=\"Cancel\"", "label=\"Results\"", "label=\"Log\"", ">Runs<")
             @test occursin(word, html)
         end

@@ -107,7 +107,8 @@ JULIA_NUM_THREADS=4 julia --project=julia/HTGEquilibrium -e 'using Pkg; Pkg.test
 test environment is `test/Project.toml`, a workspace of this package, so the
 same Manifest covers it.
 
-The tests take about 7.5 minutes (5827 tests, 4 threads; the result, sweep,
+The tests take about 7.5 minutes (over 5800 tests, or 4978 without the optional
+generated comparison files in `test/data`; 4 threads; the result, sweep,
 queue and command-line tests add well under a minute, as the solver is already
 compiled); `test_phases.jl` and the
 solves are most of it, almost all compilation of Clapeyron (PC-SAFT and
@@ -878,7 +879,7 @@ User-facing behaviour as Python's `WorkerPool`: `Run` (`id`, `case`,
 `outcomes`, `log`, times, `run.name`, `run.done_points`, `run.failed_points`,
 `run.finished_running`, `wait(run, timeout)`, `sweep_result(run)`),
 `submit(pool, case, output_dir)`, `cancel` (queued pieces dropped, running
-chains finish), `set_workers`, `status` (per worker: id, state, message, case,
+chains stop after their current point), `set_workers`, `status` (per worker: id, state, message, case,
 point being solved; queued pieces; target), `shutdown`, `on_point(run, T, P,
 outcome, start)` and `on_done(run)`, `default_workers()`. When a run finishes
 it is saved to its `output_dir` (if it has one and any point has an outcome),
@@ -902,6 +903,11 @@ the pool starts and in `run_sweep`.
   itself (e.g. Fortran `STOP`) would end the whole app (issue #5).
 - `on_point`/`on_done` are called from a worker thread (under the pool's lock,
   one at a time); Python called them from its dispatcher thread.
+- `cancel` stops a running chain after the point being solved; Python finished
+  the chain, which with continuation is every temperature at one pressure
+  (owner decision PR #15).
+- Runs are numbered 1, 2, 3, ... and workers by the lowest free number; in
+  Python runs, workers and pieces shared one counter (owner decision PR #15).
 - `shutdown` lets each worker finish the point it is solving (Python waited 5 s,
   then terminated the processes); the rest of its chain is not solved.
 - `default_workers()` is min(Julia threads, CPU threads − 1, free memory /

@@ -214,6 +214,12 @@ queue_js(id, points, limit) = case_js("""
     const l = await waitFor(() => \$('.htg-log', card()).textContent.includes('results saved to'), 5000);
     const lines = \$('.htg-log', card()).textContent.trim().split('\\n');
     check('Queue tab: the log opens', l >= 0 && lines.length === $points + 1, lines.length + ' lines: ' + lines[0]);
+    const table = () => \$('[data-mark="queue-workers"]');
+    const hidden = !table() || table().offsetParent === null;
+    click(\$('[data-mark="queue-workers-section"] .q-item'));
+    const o = await waitFor(() => table() && table().offsetParent !== null, 5000);
+    check('Queue tab: the worker table is below the runs, collapsed, and opens', hidden && o >= 0 &&
+          table().getBoundingClientRect().top >= card().getBoundingClientRect().bottom, '');
     const rows = () => \$\$('[data-mark="queue-workers"] tbody tr').map(r => r.innerText.trim());
     check('Queue tab: one row per worker', rows().length === $limit && input('queue.workers').value === '$limit', rows().length + ' rows, field ' + input('queue.workers').value);
     const apply = async n => { const el = input('queue.workers'); el.focus(); el.value = n; el.dispatchEvent(new Event('input', {bubbles: true}));

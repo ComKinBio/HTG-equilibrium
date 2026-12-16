@@ -128,11 +128,11 @@ Python app, so both read each other's choices.
   Check runs the preflight checks of every point in the background with a
   spinner and shows them in a dialog. Add to queue submits through
   `State.submit` and opens the Queue tab.
-- **The Queue tab**, with Python's layout and wording: the number of workers
-  with Apply; the worker table (Worker, State, Case, Working on, in the chosen
-  units); one card per run, newest first, with its status, Cancel, Results,
-  the progress bar, "8 of 13 points · 2.4 min", where it was saved, and its
-  log (the last 500 lines). Updated every second, and at once after an action.
+- **The Queue tab**: the number of workers with Apply; one card per run,
+  newest first, with its status, Cancel, Results, the progress bar, "8 of 13
+  points · 2.4 min", where it was saved, and its log (the last 500 lines);
+  below the runs the worker table (Worker, State, Case, Working on, in the
+  chosen units), collapsed at first. Updated every second, and at once after an action.
   Everything is read from the pool, so it survives a page reload.
 - `parse_numbers`, `format_numbers` and `parse_points` are in the core
   (`HTGEquilibrium/src/number_lists.jl`), with their Python tests.
@@ -161,14 +161,20 @@ Python app, so both read each other's choices.
   needs about a minute before the first point."
 - **Browser mode message.** "HTG equilibrium is running at http://... (Ctrl+C
   stops it)." instead of NiceGUI's welcome message.
-- **Number of workers** (wording proposed). The caption is "Number of points
-  solved at the same time, at most 19 on this computer. Each worker needs
-  about 0.1 GB of memory." Python's said "about 1.5 GB of memory and takes
-  about a minute to start", which was true of its processes, not of threads
-  (0.1 GB: the M1 spike). The limit is one thread fewer than Julia has
+- **Number of workers.** The caption is "Number of points solved at the same
+  time (maximum 19). Allowing more workers increases memory usage." with this
+  computer's limit (Python gave the memory and start-up time of its
+  processes). The limit is one thread fewer than Julia has
   (Python: the number of CPUs), also for `htg gui --workers`: a solve keeps
   its thread until the point is done, so with every thread solving, the app
   would not answer. A number outside 1 to the limit is moved to the nearest.
+- **Order of the Queue tab.** The runs come first and the worker table is
+  below them in a section that is closed at first; in Python the table was
+  above the runs.
+- **Run and worker numbers.** Runs are #1, #2, #3, ... and workers 1 to N; in
+  Python both came from one counter.
+- **Cancel** stops a run after the points being solved. Python finished the
+  whole chain, which with continuation is every temperature at one pressure.
 - **A run's Results button** opens the Results tab, a placeholder for now.
 - **A run's log** is sent to the page only while it is open, and is closed
   after a page reload.
@@ -270,8 +276,8 @@ Python app, so both read each other's choices.
 
 ## Tests
 
-`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 345 tests (240 of them the
-Case tab's, 35 the Queue tab's), 1 min 15 s (2026-12-16).
+`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 347 tests (240 of them the
+Case tab's, 37 the Queue tab's), 1 min 29 s (2026-12-16).
 
 - `worker_summary` against Python's texts; `output_folder`; path resolution.
 - `State`: folders, preferences, `phase_options` and `feed_species` equal to
@@ -339,7 +345,7 @@ Initial guesses changed (unsaved changes), Save as (the native dialog is
 answered by the test: its title and suggested file are checked) and the file
 checked; the page reloaded (the saved case still in the form); a new case
 added to the queue (the Queue tab opens, the run finishes). The Queue tab
-(sessions 1 and 2): that run's card, text and log; the worker table; 1 worker
+(sessions 1 and 2): that run's card, text and log; the worker table, closed at first; 1 worker
 and more than the limit applied; a run of 4000 points with every worker busy
 (its progress, a worker's point, the Case tab still answers) and its Cancel;
 Results. The first
@@ -349,9 +355,9 @@ seconds. After each session: exit code 0, no Julia or Electron process left,
 nothing written to the working folder, no error or warning logged, and no
 `htg-*` folder left in the system temp folder.
 
-Result (2026-12-16, Linux, Wayland): 46/46, 45/45 and 11/11 checks passed
+Result (2026-12-16, Linux, Wayland): 47/47, 46/46 and 11/11 checks passed
 (the setting was kept; the queued case ran in both sessions), no process,
-file or log message left, and the third process ended 0.4 s after its window
+file or log message left, and the third process ended 0.2 s after its window
 closed. With 19 busy workers the Case tab answered in 0.1 to 2.1 s. The `--offline` run (no network at all, loopback only) was last done
 on 2026-11-24, before the Case tab: the same checks passed then, the page had
 14 resources, all from the app's server, and nothing was blocked.
@@ -438,3 +444,13 @@ The owner accepted the proposals as they were:
 7. **Saved files list some defaults explicitly.**
 8. **Measured-data file:** a relative path in the case's folder or below it,
    an absolute path otherwise.
+
+## Owner decisions (PR #15)
+
+1. **Workers caption:** no memory figure; the wording listed under
+   "Differences from Python".
+2. **Cancel** stops after the point being solved (a change in the core's
+   `queue.jl`).
+3. **Runs are numbered from 1**, separately from the workers.
+4. **The runs come first**, the worker table below them in a collapsed
+   section.

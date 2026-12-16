@@ -36,7 +36,7 @@ start)` after each, where outcome is a `Result` or an error message (a
 `SolveError`'s text). With continuation each point starts from the previous
 successful solution when the selected (phase, species) pairs are unchanged;
 otherwise from a fresh feasible LP. `stop()` is asked before each point (the
-pool's shutdown); the remaining points are then left out.
+pool's shutdown, a cancelled run); the remaining points are then left out.
 """
 function solve_chain(model::Model, case::Case, chain, on_point; stop=() -> false)
     previous = nothing
@@ -157,7 +157,6 @@ end
 
 """A piece of a run: one chain of points, solved in order by one worker."""
 mutable struct ChainTask
-    id::Int
     run::Run
     chain::Vector{Tuple{Float64,Float64}}
 end
@@ -215,7 +214,6 @@ mutable struct WorkerPool
     workers::OrderedDict{Int,PoolWorker}
     pending::Vector{ChainTask}
     runs::Vector{Run}
-    last_id::Int
     started::Bool
     stopping::Bool
     warmed::Bool
@@ -230,7 +228,7 @@ function WorkerPool(workers=nothing; model=nothing, model_args=nothing, warm_up=
     end
     return WorkerPool(Int(something(workers, default_workers())), model, args, warm_up, on_point, on_done,
                       chain_solver, lk, Threads.Condition(lk), OrderedDict{Int,PoolWorker}(), ChainTask[], Run[],
-                      0, false, false, false)
+                      false, false, false)
 end
 
 function WorkerPool(f::Function, workers=nothing; kwargs...)
@@ -242,7 +240,9 @@ function WorkerPool(f::Function, workers=nothing; kwargs...)
     end
 end
 
-_next_id!(pool::WorkerPool) = (pool.last_id += 1)
+"""The lowest number that no working (or crashed, still shown) worker has."""
+_free_worker_id(pool::WorkerPool) =
+    first(i for i in Iterators.countfrom(1) if !haskey(pool.workers, i) || pool.workers[i].state == "stopped")
 
 _arg(args, key, default=nothing) = (v = get(args, key, nothing); v === nothing ? default : v)
 
@@ -281,19 +281,19 @@ end
 
 Queue `case`. Results are saved to `output_dir` when it finishes (summary.csv,
 species.csv, phases.csv, alternatives.csv, case.toml, comparison.csv). The run
-uses the pool's current model.
+uses the pool's current model. Runs are numbered 1, 2, 3, ... (`run.id`).
 """
 function submit(pool::WorkerPool, case::Case, output_dir=nothing)
     validate(case)
     chain_list = chains(case)
     model = _ensure_model!(pool)
     run = lock(pool.lock) do
-        run = Run(_next_id!(pool), case, output_dir === nothing ? nothing : String(output_dir),
+        run = Run(length(pool.runs) + 1, case, output_dir === nothing ? nothing : String(output_dir),
                   sum(length, chain_list; init=0), "queued",
                   OrderedDict{Tuple{Float64,Float64},Tuple{Union{Result,String},String}}(), String[], time(),
                   nothing, nothing, length(chain_list), model, pool.lock, Base.Event())
         for chain in chain_list
-            push!(pool.pending, ChainTask(_next_id!(pool), run, chain))
+            push!(pool.pending, ChainTask(run, chain))
         end
         push!(pool.runs, run)
         isempty(chain_list) && _finish!(pool, run, "done")
@@ -304,7 +304,10 @@ function submit(pool::WorkerPool, case::Case, output_dir=nothing)
     return run
 end
 
-"""Drop the run's queued pieces; pieces already running finish their current chain."""
+"""
+Drop the run's queued pieces and stop its running ones after the point each is
+solving (Python: after their whole chain; owner decision PR #15).
+"""
 function cancel(pool::WorkerPool, run::Run)
     lock(pool.lock) do
         run.finished_running && return nothing
@@ -405,7 +408,7 @@ end
 
 # ---------------------------------------------------------------- internals (called under the lock)
 function _spawn!(pool::WorkerPool)
-    worker = PoolWorker(_next_id!(pool), "starting", nothing, false, "", pool.warm_up && !pool.warmed, nothing)
+    worker = PoolWorker(_free_worker_id(pool), "starting", nothing, false, "", pool.warm_up && !pool.warmed, nothing)
     pool.warmed = pool.warmed || worker.warm_up
     pool.workers[worker.id] = worker
     worker.handle = Threads.@spawn :default _worker_loop(pool, worker)
@@ -471,7 +474,7 @@ function _next_task!(pool::WorkerPool, worker::PoolWorker)
             worker.task, worker.state, worker.message = task, "busy", ""
             return task
         end
-        worker.state = "idle"
+        worker.state, worker.message = "idle", ""
         wait(pool.cond)
     end
 end
@@ -479,8 +482,9 @@ end
 function _run_task(pool::WorkerPool, worker::PoolWorker, task::ChainTask)
     run = task.run
     on_point(T, P, outcome, start) = lock(() -> _record_point!(pool, task, T, P, outcome, start), pool.lock)
+    stop() = lock(() -> pool.stopping || run.status == "cancelling", pool.lock)
     try
-        pool.chain_solver(run.model, run.case, task.chain, on_point; stop=() -> pool.stopping)
+        pool.chain_solver(run.model, run.case, task.chain, on_point; stop)
     catch exc
         exc isa InterruptException && rethrow()
         text = sprint(showerror, exc, catch_backtrace())

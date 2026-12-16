@@ -15,8 +15,7 @@
 # not on the thread that serves the page: while the solver's warm-up compiles,
 # code that still has to be compiled waits for it, and the page with it.
 
-const WORKERS_CAPTION_START = "Number of points solved at the same time, at most "
-workers_caption(limit) = WORKERS_CAPTION_START * "$limit on this computer. Each worker needs about 0.1 GB of memory."
+workers_caption(limit) = "Number of points solved at the same time (maximum $limit). Allowing more workers increases memory usage."
 const QUEUE_EMPTY = "No runs yet. Add a case to the queue from the Case tab."
 const WORKER_COLUMNS = (("id", "Worker"), ("state", "State"), ("case", "Case"), ("working_on", "Working on"))
 const STATUS_COLOURS = Dict("done" => "positive", "cancelled" => "grey", "running" => "primary")
@@ -167,7 +166,7 @@ function queue_event!(model, event)
     return nothing
 end
 
-"""The Queue tab (the panel's content)."""
+"""The Queue tab (the panel's content): the runs, then the worker table, collapsed at first."""
 function queue_tab_html()
     columns = [Dict("name" => k, "label" => label, "field" => k, "align" => "left") for (k, label) in WORKER_COLUMNS]
     return """
@@ -180,8 +179,6 @@ function queue_tab_html()
        data-mark="queue-apply"></q-btn>
     <div class="text-caption text-grey-7 col" data-mark="queue-caption">{{ queue_view.caption }}</div>
   </div>
-  <q-table :rows="queue_view.workers || []" :columns="$(_attr(JSON.json(columns)))" row-key="id" dense flat bordered hide-pagination
-     :pagination="{rowsPerPage: 0}" class="htg-full" data-mark="queue-workers"></q-table>
   <div class="text-h6">Runs</div>
   <div v-if="!(queue_view.runs || []).length" class="text-grey-7" data-mark="queue-empty">$(_attr(QUEUE_EMPTY))</div>
   <q-card v-for="r in queue_view.runs" :key="r.id" class="htg-card htg-full" :data-run="r.id">
@@ -201,6 +198,10 @@ function queue_tab_html()
       <div class="htg-log"><div>{{ r.log }}</div></div>
     </q-expansion-item>
   </q-card>
+  <q-expansion-item label="Workers" class="htg-full" data-mark="queue-workers-section">
+    <q-table :rows="queue_view.workers || []" :columns="$(_attr(JSON.json(columns)))" row-key="id" dense flat bordered hide-pagination
+       :pagination="{rowsPerPage: 0}" class="htg-full" data-mark="queue-workers"></q-table>
+  </q-expansion-item>
 </div>
 """
 end

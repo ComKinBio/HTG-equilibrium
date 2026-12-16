@@ -69,6 +69,37 @@ fake_pool(f, n; kwargs...) = WorkerPool(f, n; model=MODELS["base"], warm_up=fals
         end
     end
 
+    @testset "cancel stops a running chain after the current point" begin
+        dir = mktempdir()
+        fake_pool(1) do pool
+            # one pressure with continuation: one chain
+            run = submit(pool, queue_case(name="chain", temperature_C=[300, 998, 998.5, 998.7], pressure_bar=240), joinpath(dir, "chain"))
+            after = submit(pool, queue_case(name="after", temperature_C=[300], pressure_bar=240))
+            @test length(HTGEquilibrium.chains(run.case)) == 1
+            @test timedwait(() -> run.done_points == 1, 10; pollint=0.01) === :ok   # 998 sleeps 0.5 s
+            cancel(pool, run)
+            @test run.status == "cancelling"
+            @test wait(run, 5) && run.status == "cancelled"
+            @test collect(keys(run.outcomes)) == [(300.0, 240.0), (998.0, 240.0)]   # the current point is kept
+            @test isfile(joinpath(dir, "chain", "summary.csv"))
+            @test wait(after, 5) && after.status == "done"   # the worker goes on
+        end
+    end
+
+    @testset "runs and workers are numbered separately" begin
+        fake_pool(3) do pool
+            runs = [submit(pool, queue_case(name="r$k", temperature_C=[300, 350], pressure_bar=240)) for k in 1:2]
+            @test [r.id for r in runs] == [1, 2] && all(r -> wait(r, 20), runs)
+            ids() = sort([w["id"] for w in status(pool)["workers"]])
+            @test ids() == [1, 2, 3]
+            set_workers(pool, 1)
+            @test timedwait(() -> ids() == [1], 10; pollint=0.01) === :ok
+            set_workers(pool, 3)
+            @test ids() == [1, 2, 3]   # the free numbers are used again
+            @test submit(pool, queue_case(name="r3", temperature_C=[300], pressure_bar=240)).id == 3
+        end
+    end
+
     @testset "an internal error fails the rest of the chain; the worker goes on" begin
         crash, after = fake_pool(1) do pool
             crash = submit(pool, queue_case(name="crash", temperature_C=[300, 999], pressure_bar=240))
@@ -121,6 +152,9 @@ fake_pool(f, n; kwargs...) = WorkerPool(f, n; model=MODELS["base"], warm_up=fals
             @test count(==("warming"), states) <= 1
             run = submit(pool, queue_case(temperature_C=[300, 350], pressure_bar=240, continuation=false))
             @test wait(run, 600) && run.status == "done" && run.done_points == 2
+            # the warm-up's message goes when the worker is idle
+            idle() = all(w -> w["state"] == "idle" && w["message"] == "", status(pool)["workers"])
+            @test timedwait(idle, 600; pollint=0.05) === :ok
         finally
             shutdown(pool)
         end
