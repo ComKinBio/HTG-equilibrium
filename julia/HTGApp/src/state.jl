@@ -87,14 +87,17 @@ end
 """True when the model is loaded and the worker pool is running."""
 ready(state::State) = state.model !== nothing && state.pool !== nothing
 
-"""CSV files below the cases folder: (path relative to `base_dir`, path shown) (Python: State.comparison_files)."""
+"""
+CSV files below the cases folder: (path as a case file in `base_dir` stores it,
+see `stored_path`; path shown) (Python: State.comparison_files).
+"""
 function comparison_files(state::State, base_dir)
     isdir(state.cases_dir) || return Tuple{String,String}[]
     files = String[]
     for (dir, _, names) in walkdir(state.cases_dir), name in names
         endswith(name, ".csv") && push!(files, joinpath(dir, name))
     end
-    return [(replace(relpath(f, base_dir), '\\' => '/'), relpath(f, state.cases_dir)) for f in sort!(files)]
+    return [(stored_path(f, base_dir), relpath(f, state.cases_dir)) for f in sort!(files)]
 end
 
 """Queue `case`; its results go to a new folder below `results_dir`."""

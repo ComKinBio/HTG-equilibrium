@@ -148,6 +148,45 @@ errors(ed) = form_view(ed)["errors"]
             again = open_document(path)   # a fresh file: the defaults are written out
             @test !dirty(again) && HTGEquilibrium.dump_case(document_case(again)) == HTGEquilibrium.dump_case(load_case(path))
         end
+        # the measured-data file (owner decision PR #14): relative at or below the case's folder, else absolute
+        @testset "measured-data path" begin
+            root = realpath(mktempdir())
+            csv = joinpath(root, "cases", "comparison", "data.csv")
+            mkpath(dirname(csv))
+            write(csv, "T_C,gas:methane\n400,1\n")
+            stored(p) = open_document(p).data["comparison"]["file"]
+            slashes(p) = replace(p, '\\' => '/')
+            @test HTGApp.stored_path(csv, dirname(csv)) == "data.csv"
+            @test HTGApp.stored_path(csv, joinpath(root, "cases")) == "comparison/data.csv"
+            @test HTGApp.stored_path(csv, joinpath(root, "other")) == slashes(csv)
+            @test HTGApp.stored_path(joinpath(root, "..data.csv"), root) == "..data.csv"   # a name, not the folder above
+            doc = new_document("measured")
+            doc.data["comparison"] = OrderedDict{String,Any}("file" => csv, "quantity" => "mol_per_mol_C")
+            # Save as into the tree, out of it, and back: always the same file
+            for (folder, expected) in (("cases", "comparison/data.csv"), ("elsewhere", slashes(csv)),
+                                       (joinpath("cases", "sub"), slashes(csv)), ("cases", "comparison/data.csv"))
+                path = save_document(doc, joinpath(root, folder, "case.toml"))
+                @test stored(path) == expected
+                @test load_case(path).comparison["file"] == csv
+                @test !dirty(doc)
+            end
+            # Save in the same folder keeps the path as written
+            path = joinpath(root, "cases", "sub", "case.toml")
+            write(path, replace(read(path, String), slashes(csv) => "../comparison/data.csv"))
+            doc = open_document(path)
+            save_document(doc)
+            @test stored(path) == "../comparison/data.csv" && load_case(path).comparison["file"] == csv
+            # the form: files are offered as they would be stored; the case's own spelling is kept, listed once
+            withenv("HTG_CONFIG_DIR" => mktempdir()) do
+                state = State(; results_dir=joinpath(root, "results"), cases_dir=joinpath(root, "cases"))
+                label = joinpath("comparison", "data.csv")
+                @test HTGApp.measured_options(editor(state; document=doc)) == [("", "(none)"), ("../comparison/data.csv", label)]
+                delete!(doc.data, "comparison")
+                @test HTGApp.measured_options(editor(state; document=doc)) == [("", "(none)"), (slashes(csv), label)]
+                doc.data["comparison"] = OrderedDict{String,Any}("file" => "gone.csv")
+                @test last(HTGApp.measured_options(editor(state; document=doc))) == ("gone.csv", "gone.csv")
+            end
+        end
         # salts are kept, and noticed
         doc = open_document(joinpath(REPO, "cases", "manure_ions_minerals.toml"))
         @test has_salts(doc) && SALTS_NOTICE in notices(doc)

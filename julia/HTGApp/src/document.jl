@@ -108,6 +108,20 @@ end
 """Folder that relative paths in the case refer to."""
 base_dir(doc::CaseDocument) = doc.path === nothing ? pwd() : dirname(resolve_path(doc.path))
 
+"""
+    stored_path(file, folder) -> String
+
+How a case file in `folder` names the measured-data file `file` (an absolute
+path): relative when the file is in `folder` or below it, so that the folder can
+be moved or shared as a whole; absolute otherwise (owner decision, PR #14;
+Python always wrote a relative path). Written with `/` on every system.
+"""
+function stored_path(file, folder)
+    rel = relpath(file, folder)
+    outside = isabspath(rel) || first(splitpath(rel)) == ".."
+    return replace(outside ? String(file) : rel, '\\' => '/')
+end
+
 """The Case described by `data` (throws with a readable message)."""
 document_case(doc::CaseDocument) = case_from_data(doc.data, doc.path)
 
@@ -136,7 +150,8 @@ end
     save_document(doc, path=nothing) -> path
 
 Write the case to `path` (default: where it came from). Refuses a case that
-cannot be loaded. A comparison file stays reachable from a new folder.
+cannot be loaded. A comparison file stays reachable from a new folder
+(`stored_path`); saving in the same folder keeps its path as written.
 """
 function save_document(doc::CaseDocument, path=nothing)
     path === nothing && doc.path === nothing && throw(FieldError("Choose a file name."))
@@ -146,7 +161,7 @@ function save_document(doc::CaseDocument, path=nothing)
     if comparison isa AbstractDict && HTGEquilibrium.py_truth(get(comparison, "file", nothing)) &&
        dirname(path) != base_dir(doc)
         target = normpath(joinpath(base_dir(doc), comparison["file"]))
-        comparison["file"] = replace(relpath(target, dirname(path)), '\\' => '/')
+        comparison["file"] = stored_path(target, dirname(path))
     end
     content = document_text(doc, path)
     mkpath(dirname(path))

@@ -194,7 +194,7 @@ Python app, so both read each other's choices.
   and the core's note ("The solver 'slsqp-fd' is no longer available; this
   case now uses 'ipopt' (the default).", and one for `fd_ftol`/`fd_eps`),
   shown with the other notices until the case is saved.
-- **Water model** (owner decision PR #10, wording proposed): the Aqueous
+- **Water model** (owner decision PR #7, wording PR #14): the Aqueous
   phase card has a "Water model" toggle, SUPCRT92 (the default, no key
   written) | IAPWS-95 (`[aqueous] water_model = "IAPWS-95"`), with the
   tooltip "The water properties of the Electrolyte model: the ion data (HKF)
@@ -203,8 +203,8 @@ Python app, so both read each other's choices.
   near the critical point." It is disabled with the Molecular model ("Used
   only with the Electrolyte model.") and without an aqueous phase ("Used only
   when the case includes an aqueous phase."); the reason is shown under it.
-- **SUPCRT92 failure bands** (owner decision PR #10, warn only, wording
-  proposed): with the Electrolyte model, SUPCRT92 and an aqueous phase, the
+- **SUPCRT92 failure bands** (owner decision PR #4, warn only; wording
+  PR #14): with the Electrolyte model, SUPCRT92 and an aqueous phase, the
   Temperature and pressure card lists the points in or within 0.5 °C of a
   band at their pressure (`supcrt92_band_check`): "SUPCRT92 can fail at 379,
   386 °C at 240 bar: in or within 0.5 °C of a band where its water density
@@ -218,6 +218,12 @@ Python app, so both read each other's choices.
   Case files *.toml; owner decision PR #3). In the browser (no native dialog)
   it shows Python's dialog with the path as text. A name chosen without an
   extension gets `.toml`, so the file appears in the Case file list.
+- **Measured-data file** (owner decision PR #14): the case stores a path
+  relative to its own folder when the file is in that folder or below it, and
+  an absolute path otherwise (Python always wrote a relative path, such as
+  `../../data/x.csv`). This applies when a file is chosen and when Save as
+  moves the case to another folder; saving in the same folder keeps the path
+  as written.
 - **Check while the species data load** says "The app is still loading the
   species data. Try again in a moment." (Python's app could not be in that
   state). A species-amounts feed shows the same message under the feed until
@@ -244,8 +250,8 @@ Python app, so both read each other's choices.
 
 ## Tests
 
-`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 290 tests (220 of them the
-Case tab's), 1 min 24 s (2026-11-25).
+`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 310 tests (240 of them the
+Case tab's), 1 min 39 s (2026-12-16).
 
 - `worker_summary` against Python's texts; `output_folder`; path resolution.
 - `State`: folders, preferences, `phase_options` and `feed_species` equal to
@@ -385,3 +391,20 @@ model stay in memory. With a sysimage (M5) the M0 spike was usable after
 6. **External requests:** the window keeps blocking all of them; a web link
    a tab needs opens in the system browser.
 7. **Status line:** the same text as Python.
+
+## Owner decisions (PR #14)
+
+The owner accepted the proposals as they were:
+
+1. **Water-model control:** the label, options, tooltip and disabled reasons
+   as listed under "Differences from Python".
+2. **SUPCRT92 band warning:** the wording as listed there; at most 8 points,
+   then "and N more".
+3. **Points at or above the aqueous cut-off** are left out of that warning.
+4. **Save as in the browser** uses Python's dialog with the path as text.
+5. **`.toml`** is added to a Save as name without an extension.
+6. **Check and Add to queue while the species data load** say so instead of
+   failing.
+7. **Saved files list some defaults explicitly.**
+8. **Measured-data file:** a relative path in the case's folder or below it,
+   an absolute path otherwise.

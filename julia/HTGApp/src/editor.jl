@@ -905,14 +905,21 @@ function remove_weight!(ed::CaseEditor, k)
 end
 
 # measured data
-"""CSV files to choose from, as (value, label): none, the files below the cases folder, the current one."""
+"""
+CSV files to choose from, as (value, label): none, the files below the cases
+folder, the current one. A listed file that the case names in another way (for
+example "../data.csv") keeps the case's spelling and is listed once.
+"""
 function measured_options(ed::CaseEditor)
-    files = comparison_files(ed.state, base_dir(current_doc(ed)))
+    folder = base_dir(current_doc(ed))
+    files = comparison_files(ed.state, folder)
     current = getpath(doc_data(ed), ("comparison", "file"))
-    options = Tuple{String,String}[("", "(none)")]
-    append!(options, files)
-    current isa AbstractString && !isempty(current) && !any(o -> o[1] == current, files) && push!(options, (current, current))
-    return options
+    if current isa AbstractString && !isempty(current)
+        place(file) = resolve_path(joinpath(folder, file))
+        same = findfirst(o -> place(o[1]) == place(current), files)
+        same === nothing ? push!(files, (current, current)) : (files[same] = (current, files[same][2]))
+    end
+    return [("", "(none)"); files]
 end
 
 """The measured-data file or its unit changed (`part` "file" or "quantity")."""
