@@ -662,16 +662,14 @@ const CASE_CSS = """
 .htg-case .q-btn-toggle { box-shadow: 0 1px 3px rgba(0,0,0,.2); }
 </style>"""
 
-@methods """
+"""JavaScript methods of the Case tab (declared in page_js.jl)."""
+const CASE_JS = """
 caseEdit(key, value) {
   this.case_texts[key] = value;
   this.handle_event({op: 'edit', args: [key, value]}, 'case_op');
 },
 caseOp(op, ...args) {
   this.handle_event({op: op, args: args}, 'case_op');
-},
-queueOp(op, ...args) {
-  this.handle_event({op: op, args: args}, 'queue_op');
 },
 caseFilter(val, update, id, list) {
   update(() => {
@@ -692,11 +690,6 @@ caseCheckEnd() {
   if (this.caseCheckDismiss) { this.caseCheckDismiss(); this.caseCheckDismiss = null; }
 }
 """
-
-@client_data begin
-    case_filtered = Dict{String,Any}()
-    caseCheckDismiss = nothing
-end
 
 @event :case_op begin
     case_enqueue!(__model__, event)

@@ -1,8 +1,10 @@
 [deps]
 HTGApp = "0feea1d2-b3b8-43a0-8188-2b0ccfcd8b2f"
 HTGEquilibrium = "95302caa-357f-46e3-ad1b-c14afab16e6e"
+HTGPlotFiles = "5d0c3c1e-6a0f-4a3e-9a61-7b1f0c6f2e57"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [sources]
 HTGApp = {path = ".."}
 HTGEquilibrium = {path = "../../HTGEquilibrium"}
+HTGPlotFiles = {path = "../HTGPlotFiles"}

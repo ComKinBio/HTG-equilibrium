@@ -51,7 +51,7 @@ Everything shared by the tabs (one local user; Python: `gui/app.py State`).
   names) and `feed_species`: follow the model (`use_model!`).
 - `document`: the case being edited (`CaseDocument`; a new case at start).
 
-Not ported yet (they come with the tabs that use them): `sources`, `run`, `tables`.
+The runs to show (Python: `State.sources`, `run`, `tables`) are in results_tab.jl.
 """
 mutable struct State
     model::Union{Nothing,Model}

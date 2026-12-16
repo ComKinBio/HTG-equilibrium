@@ -59,7 +59,7 @@ not load the GUI packages.
 | `test/test_equilibrium.jl`, `test/solves_setup.jl` | `solves.json` (setup, solves, failures, polish safeguard), solving checks, Result data, threads; `case_from_legacy` | `tests/test_reference_solves.py`, `tests/reference/convert.py`, `tests/test_backend.py` (solving part) |
 | `test/dump_solves.py`, `test/data/solves_python_ipopt.json` | The Python app's IPOPT solution of every `solves.json` point (32 kB, committed) | – |
 | `src/tables.jl` | Result tables as `DataTable`s (pandas-like: `DataTable(rows)`, `concat`, `setcolumn!`, `insert_column!`, `select`, `take_rows`), `csv_text`/`to_csv` (pandas `to_csv(index=False)`), `read_csv` (pandas `read_csv`), `to_string` (pandas `to_string(index=False)`, the printed tables) | pandas |
-| `src/results.jl` (tables) | `species_table`, `phase_summary`, `summary` (of `Result` and `SweepResult`), `SweepResult` (`results`, `alternatives_table`, `save`), `read_choices`, `write_choices`, `apply_choices`; `RunTables`, `with_choices`, `flagged_points`, `load_saved` | `results.py` (rest), `gui/runs.py` (data part) |
+| `src/results.jl` (tables) | `species_table`, `phase_summary`, `summary` (of `Result` and `SweepResult`), `SweepResult` (`results`, `alternatives_table`, `save`), `read_choices`, `write_choices`, `apply_choices`; `RunTables`, `with_choices`, `flagged_points`, `saved_runs`, `load_saved` | `results.py` (rest), `gui/runs.py` (data part) |
 | `src/sweep.jl` | `run_sweep`, `sweep` (`Model.sweep`), `preflight`, `check` (`Model.check`), `preflight_messages`, `point_text` | `sweep.py`, `Model.sweep`, `Model.check` |
 | `src/queue.jl` | `solve_chain`, `default_workers`, `Run`, `WorkerPool` (threads: `submit`, `cancel`, `set_workers`, `restart`, `status`, `shutdown`, `on_point`/`on_done`), `sweep_result`, `live_tables`, `load_model_from_args`, `CASE_TEMPLATE` | `runner.py` |
 | `src/cli.jl` | The command line: `main(args)` (`@main`, so `julia -m HTGEquilibrium ...`), `parse_cli` (argparse's rules and messages), `cmd_run`, `cmd_check`, `cmd_species`, `cmd_new`; `plot` exits with a message, `gui` with one that says how to start `julia/HTGApp` | `cli.py` |
@@ -68,6 +68,9 @@ not load the GUI packages.
 | `templates/case_template.toml` | The case template of `htg new` (and the pool's warm-up), a copy of `src/htg/templates/case_template.toml` (identical, tested) | `templates/case_template.toml` |
 | `../htg`, `../htg.cmd` | Launchers (Linux/macOS, Windows): `julia --project=<this package> --threads=auto -m HTGEquilibrium ARGS...`; for `gui`, the same with `julia/HTGApp` and `-m HTGApp` | the `htg` console script |
 | `test/test_cli.jl`, `test/dump_cli.py`, `test/data/python_cli/` | The command line against Python's output (~70 commands, `to_string` of hand-made tables, an `htg run` and the folder it wrote; 42 kB, committed) | `tests/test_user_species.py` (the CLI flags) |
+| `src/quantities.jl` | `Quantities`: amounts per basis, gas composition, carbon in the phases, profiles along T or P, measured data in the plot's unit | `quantities.py` |
+| `src/plotspec.jl`, `src/plotbuild.jl` | `PlotSpecs` (what a plot shows, without drawing it: panels, series, palettes, layouts of plot files) and `PlotBuild` (the plots of the Results tab from a run's tables). Drawn by HTGApp (Plotly on screen, CairoMakie for files). Comparing runs or results is not ported yet | `plotspec.py`, `plotbuild.py` |
+| `test/test_plots.jl`, `test/plot_tables.jl`; `test/crosscheck_plots.jl`, `test/dump_plots.py` | Tests of these on made-up tables; a manual comparison of every plot with Python's for the runs in `results/` | `tests/test_plot_core.py` |
 | `test/test_results.jl`, `test/dump_results.py`, `test/data/python_results/` | Tables and files against a run saved by the Python app (38 kB, committed): the same CSV files and choices.toml, Python's files read as pandas reads them, round trips | `results.py`, `gui/runs.py`, `tests/test_multiple_results.py` (choices) |
 | `test/test_sweep.jl` | Grids and chains, preflight messages, warm starts, failed points, solution checks, threads | `tests/test_grid.py`, `sweep.py` |
 | `test/test_queue.jl` | The pool with a stand-in chain solver (scheduling, cancel, errors, status, restart, callbacks), real solves | `tests/test_runner.py` |
@@ -107,7 +110,7 @@ JULIA_NUM_THREADS=4 julia --project=julia/HTGEquilibrium -e 'using Pkg; Pkg.test
 test environment is `test/Project.toml`, a workspace of this package, so the
 same Manifest covers it.
 
-The tests take about 7.5 minutes (over 5800 tests, or 4978 without the optional
+The tests take about 7.5 minutes (over 5900 tests, or 5064 without the optional
 generated comparison files in `test/data`; 4 threads; the result, sweep,
 queue and command-line tests add well under a minute, as the solver is already
 compiled); `test_phases.jl` and the

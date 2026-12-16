@@ -9,10 +9,11 @@ Quasar) and Electron.jl (the window), the stack chosen in the M0 spike
 So far it has the shell of the Python app (`src/htg/gui/app.py`): the window,
 the header with the title and the status line, the five tabs, the app state
 and the app preferences; the Case tab (the case editor, `gui/editor.py`,
-`case_form.py`, `document.py`); and the Queue tab (`gui/queue_tab.py`). The
-other tabs show a placeholder; their screens are ported in the next steps of
-M4. Until then the Python app (`uv run htg gui`) is the one to use for looking
-at results; it opens runs saved by this app.
+`case_form.py`, `document.py`); the Queue tab (`gui/queue_tab.py`); and the
+Results tab (`gui/results_tab.py`, `gui/save_plot.py`) with plots, tables and
+plot files. The other tabs show a placeholder; their screens are ported in the
+next steps of M4. Until then, use the Python app (`uv run htg gui`) to compare
+runs and edit species; it opens runs saved by this app.
 
 It is a separate package so that the core (and `htg run`, `check`, ...) does
 not load the GUI packages.
@@ -62,7 +63,7 @@ not installed), one line says why and the app opens in the browser instead.
 
 | File | Contents | Python counterpart |
 |---|---|---|
-| `Project.toml`, `Manifest.toml` | The core as a `[sources]` path; Genie 6.4.1, Stipple 1.3.1, StippleUI 1.1.0, Electron 7.0.0 pinned exactly (the M0 versions; added with `PRESERVE_ALL`, so every package the core uses has the core's version) | `pyproject.toml` |
+| `Project.toml`, `Manifest.toml` | The core as a `[sources]` path; Genie 6.4.1, Stipple 1.3.1, StippleUI 1.1.0, StipplePlotly 1.1.2, ZipArchives 2.6.1, Electron 7.0.0 pinned exactly (the M0 versions; added with `PRESERVE_ALL`, so every package the core uses has the core's version) | `pyproject.toml` |
 | `Artifacts.toml` | The Material Icons font (the `material-icons` npm package 1.13.14, by sha256), served by the app itself | NiceGUI's bundled font |
 | `src/HTGApp.jl` | The module | `gui/__init__.py` |
 | `src/state.jl` | `State` (model, pool, settings, results and cases folders, `phase_options`, `feed_species`, `document`, `submit`, `comparison_files`), `use_model!`, `load!` (model and pool in the background), `status_text`, `worker_summary`, `output_folder` | `gui/app.py` (`State`), `gui/common.py` |
@@ -71,6 +72,11 @@ not installed), one line says why and the app opens in the browser instead.
 | `src/editor.jl` | `CaseEditor`: the whole form without the page (fields, parsing, problems, status line, every operation of the form, `form_view`) | `gui/editor.py` (`CaseEditor`) |
 | `src/case_tab.jl` | The Case tab on the page: the Vue/Quasar template, the `case_op` event, one editor per page, native Save as, Check in the background | `gui/editor.py` (the NiceGUI part) |
 | `src/queue_tab.jl` | The Queue tab: `queue_view` (worker rows, run cards, logs), the number of workers (`worker_limit`, `apply_workers!`), `cancel_run!`, the template and the `queue_op` event | `gui/queue_tab.py`, `gui/common.py` (`elapsed`) |
+| `src/results_tab.jl` | `ResultsTab`: the whole Results tab without the page (runs, choices, plot, table pages, ZIP, the "Save plot" dialog) | `gui/results_tab.py`, `gui/save_plot.py`, `gui/app.py` (`sources`, `run`, `tables`) |
+| `src/plotly.jl` | `plotly_figure`: a plot description (`PlotSpec` of the core) as a Plotly figure | `plotrender.py` (`render_plotly`) |
+| `src/results_page.jl` | The Results tab on the page: the template, the `results_op` event, following a running run, saving files (native dialog, or a download in the browser) | `gui/results_tab.py`, `gui/save_plot.py` (the NiceGUI parts), `gui/common.py` (`save_bytes`) |
+| `src/page_js.jl` | The JavaScript methods and data of all tabs | – |
+| `HTGPlotFiles/` | A package of its own: plot files (PNG, SVG, PDF, sized in mm) from the same plot description, with CairoMakie | `plotrender.py` (`render_mpl`) |
 | `src/page.jl` | The page: header, status line (pushed every second), tabs and panels; the icon font route; the CSS (NiceGUI's colours, the panel width) | `gui/app.py` (`build_page`) |
 | `src/window.jl` | Can the window open? (`window_problem`, `explain_electron_failure`, `window_or_browser`) | `gui/window.py` |
 | `src/shell.jl` | `run_app`: server, window, life cycle, native file dialogs (for the tabs), the external-request block | `gui/app.py` (`run_app`) |
@@ -79,6 +85,7 @@ not installed), one line says why and the app opens in the browser instead.
 | `test/runtests.jl` | Unit tests (`Pkg.test`) | `tests/test_gui.py` (shell parts), `tests/test_window.py` |
 | `test/test_case_tab.jl` | Unit tests of the Case tab (included by `runtests.jl`) | `tests/test_case_tab.py`, `tests/test_case_format.py` (documents) |
 | `test/test_queue_tab.jl` | Unit tests of the Queue tab (included by `runtests.jl`) | `tests/test_compare_tab.py` (queue part) |
+| `test/test_results_tab.jl`, `HTGPlotFiles/test/runtests.jl` | Unit tests of the Results tab and the plot files (included by `runtests.jl`) | `tests/test_results_tab.py`, `tests/test_plot_core.py` (rendering) |
 | `test/crosscheck_python.jl` | Manual cross-check: every case file saved by the Case tab loads in Python as the same case | – |
 | `test/dump_state.py`, `test/data/state_python.json` | Python's `phase_options`, `feed_species` and `worker_summary` texts (7.9 kB, committed) | – |
 | `test/selftest.jl` | Runs the app three times with the self-test and checks what is left behind | – |
@@ -92,8 +99,9 @@ Python app, so both read each other's choices.
 - `State`: `model`, `pool`, `settings`, `results_dir`, `cases_dir` (resolved
   as `Path.resolve` does), `phase_options` and `feed_species` (tested equal to
   Python's), `use_model!`, `submit` (into `results/<case>-<yyyymmdd-HHMMSS>`).
-  `document` (the case being edited) and `comparison_files`. Not yet:
-  `sources`, `run`, `tables`; they come with the tabs that use them.
+  `document` (the case being edited) and `comparison_files`. `sources`,
+  `live_run` and `run_tables` (Python: `sources`, `run`, `tables`) are in
+  `results_tab.jl`.
 - The page: title "HTG equilibrium"; the fixed header in the primary colour
   with the title on the left and the status line on the right; the tabs Case
   (edit_note), Queue (queue), Results (insights), Compare (compare_arrows),
@@ -134,6 +142,17 @@ Python app, so both read each other's choices.
   below the runs the worker table (Worker, State, Case, Working on, in the
   chosen units), collapsed at first. Updated every second, and at once after an action.
   Everything is read from the pool, so it survives a page reload.
+- **The Results tab**: the run (this session's runs and the saved ones, with
+  search), "8 of 13 points solved", the six plots (amounts in all phases
+  together or in each phase, gas composition, carbon gasification efficiency,
+  carbon in each phase, T–P map), amounts in mol or g per kg of total, dry or
+  dry ash-free feed, dry gas, the x axis and its unit, the fixed pressure or
+  temperature, log scale, the species list with search, colours and line width
+  (preferences); measured data and the aqueous cut-off in the plots; the three
+  tables and "Download all as CSV"; "Save plot…" with layout, format, size,
+  resolution, legend and a preview. A running run is followed. What is
+  disabled says why. The numbers come from the core (`Quantities`,
+  `PlotBuild`; see the core README).
 - `parse_numbers`, `format_numbers` and `parse_points` are in the core
   (`HTGEquilibrium/src/number_lists.jl`), with their Python tests.
 
@@ -175,10 +194,34 @@ Python app, so both read each other's choices.
   Python both came from one counter.
 - **Cancel** stops a run after the points being solved. Python finished the
   whole chain, which with continuation is every temperature at one pressure.
-- **A run's Results button** opens the Results tab, a placeholder for now.
 - **A run's log** is sent to the page only while it is open, and is closed
   after a page reload.
-- **Placeholders.** Each tab but Case and Queue says "The <Tab> tab is not in the Julia version
+- **Results tab, tables.** The server sorts and cuts the tables and sends only
+  the page shown (10, 25, 50 or 100 rows). Python sent every row to the page,
+  hundreds of thousands for a run of thousands of points.
+- **Results tab, following a run.** New points are drawn as they come, but
+  reading them takes at most about a fifth of the time, however large the run
+  (Python read everything again every 2 s). Opening the tab shows the newest
+  run when none was chosen (Python: "Choose a run.").
+- **Results tab, plots.** A zoom is kept when only colours, species or points
+  change. The fourth round through the colours is dash-dotted; in Python it
+  was solid again, so water and nitrogen looked the same in a run with 29
+  species.
+- **A saved run with an unreadable case.toml** is shown, with a message; only
+  the basis "total feed", the cut-off and the measured data are missing. In
+  Python the run could not be opened.
+- **Plot files** are drawn with CairoMakie instead of Matplotlib (owner
+  decision PR #13). The shared legend goes beside or below the panels, where it
+  leaves more room (Python: always beside); the label of the aqueous cut-off
+  goes where it covers the least data; long titles wrap; SVG and PDF contain no
+  bitmaps. The font is TeX Gyre Heros. CairoMakie is loaded when "Save plot…"
+  is first used, not at start-up.
+- **Save plot** says which field is wrong when a size or resolution is out of
+  range.
+- **More than one result at a point.** The banner is there; the dialog to
+  compare and choose the results is not ported yet (choices made in the Python
+  app are used).
+- **Placeholders.** Each tab but Case, Queue and Results says "The <Tab> tab is not in the Julia version
   yet. For now, use the Python app (uv run htg gui)."
 - **Fonts.** The page uses the system's sans-serif font (Roboto if it is
   installed, as in NiceGUI). NiceGUI bundles Roboto; Stipple's default theme
@@ -276,8 +319,8 @@ Python app, so both read each other's choices.
 
 ## Tests
 
-`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 347 tests (240 of them the
-Case tab's, 37 the Queue tab's), 1 min 29 s (2026-12-16).
+`julia --project=julia/HTGApp -t 4 -e 'using Pkg; Pkg.test()'`: 623 tests (240 of them the
+Case tab's, 37 the Queue tab's, 86 the Results tab's, 190 the plot files'), 2 min 9 s (2026-12-16).
 
 - `worker_summary` against Python's texts; `output_folder`; path resolution.
 - `State`: folders, preferences, `phase_options` and `feed_species` equal to
@@ -311,6 +354,14 @@ Case tab's, 37 the Queue tab's), 1 min 29 s (2026-12-16).
   cards (Python's tests), the view of a pool (newest first, the log only when
   open and only its last lines), the number of workers and its limits, Cancel,
   a run solved and saved; the page's markup.
+- The Results tab (`test_results_tab.jl`): Python's tests on the same made-up
+  tables (feed fractions, units, bases and species, preferences, the Save plot
+  dialog and its files, tables and ZIP, the map without a grid, no points),
+  and the list of runs, following a run, damaged files, the Plotly figure, and
+  the sorting and paging of the tables.
+- The plot files (`HTGPlotFiles/test`): sizes in mm and pixels, every layout,
+  legends and labels that must not overlap or leave the page, ticks, no
+  bitmaps in SVG and PDF.
 
 **Cross-check with Python** (manual; needs uv):
 `julia --project=julia/HTGApp/test julia/HTGApp/test/crosscheck_python.jl`
@@ -333,7 +384,7 @@ new config folder and an empty working folder each time (and a temporary
 results folder). In the window it checks: the title, the
 fixed header (title left, status line right), the header colour, the tab
 names and icons, that the icons are glyphs of the bundled font, that the tabs
-switch (the Case tab shows the form, the Queue tab its screen, the others the placeholder), the panel width, that every resource came from the
+switch (Case, Queue and Results show their screens, the others the placeholder), the panel width, that every resource came from the
 app's server and that no request was blocked; that the data load and the pool
 start in the background, and the status line while loading; that the status
 line follows the pool (`set_workers`); that the warm-up finishes. The Case
@@ -348,14 +399,16 @@ added to the queue (the Queue tab opens, the run finishes). The Queue tab
 (sessions 1 and 2): that run's card, text and log; the worker table, closed at first; 1 worker
 and more than the limit applied; a run of 4000 points with every worker busy
 (its progress, a worker's point, the Case tab still answers) and its Cancel;
-Results. The first
+Results. The Results tab (sessions 1 and 2): that run is shown; then another
+run, its plot, another plot type, a species hidden, the species table, the CSV
+download, and Save plot with its preview and file. The first
 session sets the pressure unit to MPa; the second must read it at start-up.
 The third closes the window during the warm-up; its process must end within
 seconds. After each session: exit code 0, no Julia or Electron process left,
 nothing written to the working folder, no error or warning logged, and no
 `htg-*` folder left in the system temp folder.
 
-Result (2026-12-16, Linux, Wayland): 47/47, 46/46 and 11/11 checks passed
+Result (2026-12-16, Linux, Wayland): 57/57, 56/56 and 11/11 checks passed
 (the setting was kept; the queued case ran in both sessions), no process,
 file or log message left, and the third process ended 0.2 s after its window
 closed. With 19 busy workers the Case tab answered in 0.1 to 2.1 s. The `--offline` run (no network at all, loopback only) was last done
@@ -386,7 +439,13 @@ precompiled, two sessions of the self-test (time from launch, before
 (2026-11-25, with the Case tab; before it, on 2026-11-24: usable after 62.3
 and 56.1 s, warm-up done after 179 and 176 s; with the Queue tab, on
 2026-12-16: usable after 58.3 and 57.7 s, warm-up done after 178 and 177 s,
-total PSS 3.11 GB.) Idle memory after the warm-up
+total PSS 3.11 GB; with the Results tab, the same day: usable after 55.4 and
+54.2 s, warm-up done after 178 s, total PSS 3.39 GB with CairoMakie loaded by
+the test's "Save plot".) The page's code is now compiled with the package; in
+browser mode its script was ready after 40.5 s instead of 53.7 s. The first
+"Save plot" preview takes about 17 s, later ones 0.1 s: loading the GUI
+packages makes Julia compile parts of CairoMakie again (alone it needs about
+5 s). A sysimage should solve this too. Idle memory after the warm-up
 (session 2, after the Case tab's checks and one queued run): Julia RSS
 2.88 GB (PSS 2.79 GB), Electron 6 processes RSS 676 MB (PSS 316 MB), total
 PSS 3.10 GB (2.71 GB on 2026-11-24 without the Case tab). The M0 spike
@@ -400,12 +459,10 @@ model stay in memory. With a sysimage (M5) the M0 spike was usable after
 
 - The Case tab: the Species tab's "Add to case" (Python's `add_feed_species`
   and adding products to the open case) comes with the Species tab.
-- The Queue tab: the Results button selects the run when the Results tab is
-  ported.
-- The tabs: Results, Compare, Species, with the rest
-  of `State` and the plots (on screen StipplePlotly; files from "Save plot"
-  with CairoMakie, owner decision PR #13).
-- `htg plot` (CairoMakie).
+- The Results tab: the dialog for points with more than one result, and
+  comparing those results in the plots.
+- The tabs: Compare, Species.
+- `htg plot` (with `HTGPlotFiles`).
 - Roboto as a pinned artifact, like the icon font, so the text looks the same
   on every system (owner decision PR #13).
 - A sysimage for a fast start (M5, with packaging), and then the `.theme`
