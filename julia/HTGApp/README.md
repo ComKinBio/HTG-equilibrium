@@ -511,3 +511,10 @@ The owner accepted the proposals as they were:
 3. **Runs are numbered from 1**, separately from the workers.
 4. **The runs come first**, the worker table below them in a collapsed
    section.
+
+## Owner decisions (PR #16)
+
+1. **Font in plot files:** TeX Gyre Heros, which comes with Makie, stays.
+   Roboto (PR #13) is for the app's own text only.
+2. **Shared legend:** it goes below the panels when that leaves more room for
+   them, otherwise beside them.
