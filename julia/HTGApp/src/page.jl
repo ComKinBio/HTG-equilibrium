@@ -33,12 +33,25 @@ const STATUS_PERIOD = 1.0   # s; Python: ui.timer(1.0, ...)
     @out queue_view = Dict{String,Any}("ready" => false)
     @out queue_workers = ""
     @out queue_open = Int[]
+    # The Results tab (results_page.jl): settings, plot, table, the "Save plot" dialog.
+    @out results_view = Dict{String,Any}("ready" => false)
+    @out results_figure = empty_figure()
+    @out results_table = Dict{String,Any}("table" => "summary")
+    @out results_save = Dict{String,Any}("open" => false)
+    @out results_texts = Dict{String,Any}()
+    @out results_preview = ""
+
+    # The Results tab is up to date as soon as it is opened.
+    @onchange tab begin
+        tab == "results" && results_enqueue!(__model__, Dict("op" => "follow"))
+    end
 
     @onchange isready begin
         isready || return
         ON_READY[] === nothing || ON_READY[](__model__)
         case_start!(__model__)
         queue_start!(__model__)
+        results_start!(__model__)
         # The status line: the server pushes a new text every second (Python: ui.timer).
         # The same loop tells the Case tab when the species data have been loaded.
         @async begin
@@ -74,6 +87,7 @@ function ui()
                 quasar(:page, [
                     tabpanels(:tab, animated = false, class = "htg-panels",
                               [tabpanel(name = name, [name == "case" ? case_tab_html() : name == "queue" ? queue_tab_html() :
+                                                      name == "results" ? results_tab_html() :
                                                       htmldiv(class = "text-body1 htg-placeholder", placeholder_text(label))])
                                for (name, label, _) in TABS]),
                 ]),
@@ -110,12 +124,13 @@ function register_page()
     route(FONT_ROUTE) do
         Genie.Router.HTTP.Response(200, ["Content-Type" => "font/woff2", "Cache-Control" => "max-age=86400"], font)
     end
+    register_downloads()
     # The stylesheets Stipple's theme would add (Quasar's CSS from StippleUI), except its core
     # theme and its default theme file (theme-default-light.css @imports a Google font and
     # restyles Quasar's colours). A Vector: DEFAULT_LAYOUT joins head_content.
     styles = [f() for f in Stipple.Layout.THEMES[] if f !== Stipple.Layout.coretheme]
     links = String[s for x in styles for s in (x isa AbstractString ? [x] : x)]
-    head = vcat(filter(s -> !occursin("/css/themes/", s) && !occursin("://", s), links), [PAGE_CSS, CASE_CSS, QUEUE_CSS])
+    head = vcat(filter(s -> !occursin("/css/themes/", s) && !occursin("://", s), links), [PAGE_CSS, CASE_CSS, QUEUE_CSS, RESULTS_CSS])
     @page("/", ui, core_theme = false,
           layout = DEFAULT_LAYOUT(title = "HTG equilibrium", footer = "", core_theme = false,
                                   include_themes = false, head_content = head))

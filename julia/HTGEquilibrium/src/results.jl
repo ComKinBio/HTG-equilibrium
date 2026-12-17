@@ -501,6 +501,27 @@ function flagged_points(t::RunTables)
     return points
 end
 
+"""Folders below `results_dir` that hold a saved run (a summary.csv), newest first."""
+function saved_runs(results_dir)
+    found = Tuple{Float64,String}[]
+    isdir(results_dir) || return String[]
+    for (dir, _, files) in walkdir(results_dir; onerror=e -> nothing)
+        "summary.csv" in files && push!(found, (mtime(joinpath(dir, "summary.csv")), dir))
+    end
+    return [dir for (_, dir) in sort!(found; by=first, rev=true)]
+end
+
+"""The case of a saved run, or `nothing` with a warning: a case file that cannot be read must not hide the results."""
+function _saved_case(path)
+    try
+        return load_case(path)
+    catch exc
+        exc isa InterruptException && rethrow()
+        @warn "Could not read $path ($(first(split(sprint(showerror, exc), '\n')))). Showing the results without it."
+        return nothing
+    end
+end
+
 """
     load_saved(folder, results_dir=nothing) -> RunTables
 
@@ -510,7 +531,7 @@ alternatives.csv, case.toml, comparison.csv, choices.toml), written by either ve
 function load_saved(folder, results_dir=nothing)
     folder = String(folder)
     file(name) = joinpath(folder, name)
-    case = isfile(file("case.toml")) ? load_case(file("case.toml")) : nothing
+    case = isfile(file("case.toml")) ? _saved_case(file("case.toml")) : nothing
     comparison = isfile(file("comparison.csv")) ? read_csv(file("comparison.csv")) : nothing
     label = results_dir === nothing ? basename(rstrip(folder, '/')) : relpath(folder, results_dir)
     summary, species, phases = (read_csv(file(name)) for name in ("summary.csv", "species.csv", "phases.csv"))

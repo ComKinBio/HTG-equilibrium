@@ -158,7 +158,7 @@ function queue_event!(model, event)
         others = filter(!=(id), model.queue_open[])
         model.queue_open[] = args[2] === true ? [others; id] : others
     elseif op == "results"
-        model.tab[] = "results"   # the Results tab will select the run (not ported yet)
+        show_results!(model, "live:$(Int(args[1]))")
     else
         @warn "Unknown Queue tab event" op
     end

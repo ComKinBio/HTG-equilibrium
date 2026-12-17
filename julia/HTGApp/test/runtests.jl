@@ -145,7 +145,7 @@ stand_in(model, case, chain, on_point; stop=() -> false) = (sleep(0.05); for (T,
     @testset "page (served offline, no .theme file)" begin
         @test [t[2] for t in TABS] == ["Case", "Queue", "Results", "Compare", "Species"]
         @test [t[3] for t in TABS] == ["edit_note", "queue", "insights", "compare_arrows", "science"]
-        @test placeholder_text("Results") == "The Results tab is not in the Julia version yet. For now, use the Python app (uv run htg gui)."
+        @test placeholder_text("Compare") == "The Compare tab is not in the Julia version yet. For now, use the Python app (uv run htg gui)."
         @test filesize(icon_font_path()) > 100_000
         dir = mktempdir()
         cd(dir) do
@@ -188,4 +188,6 @@ stand_in(model, case, chain, on_point; stop=() -> false) = (sleep(0.05); for (T,
 
     include("test_case_tab.jl")
     include("test_queue_tab.jl")
+    include("test_results_tab.jl")
+    include("../HTGPlotFiles/test/runtests.jl")   # plot files (CairoMakie)
 end

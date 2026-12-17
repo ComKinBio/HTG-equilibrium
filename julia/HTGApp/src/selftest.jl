@@ -56,10 +56,11 @@ const SELFTEST_JS = raw"""
     check('icons render as glyphs (Material Icons font loaded)',
           document.fonts.check('24px "Material Icons"') && widths.every(w => w > 0 && w < 30), 'icon widths ' + widths.join(', ') + ' px');
 
-    // tab switching (Case: the case editor, or its "Starting" line; Queue: its screen; the others: placeholders)
+    // tab switching (Case: the case editor, or its "Starting" line; Queue and Results: their screens; the others: placeholders)
     let switched = [];
     const shows = (p, name) => name === 'Case' ? !!$('[data-mark="case-tab"], .htg-case-starting', p)
                              : name === 'Queue' ? !!$('[data-mark="queue-tab"]', p)
+                             : name === 'Results' ? !!$('[data-mark="results-tab"]', p) || p.textContent.includes('Starting the Results tab.')
                                                : p.textContent.includes('The ' + name + ' tab is not in the Julia version yet.');
     for (const name of ['Queue', 'Results', 'Compare', 'Species', 'Case']) {
       click(tabs.find(t => t.textContent.includes(name)));
@@ -252,9 +253,56 @@ queue_busy_js(id) = case_js("""
     click(\$('[data-mark="run-results"]', card()));
     const r = await waitFor(() => (\$('.q-tab--active .q-tab__label') || {}).innerText === 'RESULTS', 5000);
     check('Queue tab: Results opens the Results tab', r >= 0, (\$('.q-tab--active .q-tab__label') || {}).innerText);
-    click(\$\$('.q-tab').find(t => t.textContent.includes('Queue')));
-    await sleep(300);
+    const s = await waitFor(() => M().results_view.source === 'live:$id' && M().results_view.status.endsWith('solved'), 10000);
+    check('Results tab: shows the run whose Results button was pressed', s >= 0, M().results_view.source + ', ' + M().results_view.status);
 """)
+
+# The finished run of the Case tab's test on the Results tab: plot, controls, table, then the "Save plot" dialog.
+results_js(id, total) = case_js("""
+    const mark = m => \$('[data-mark="results-' + m + '"]');
+    const lines = () => \$\$('[data-mark="results-plot"] .scatterlayer .trace').length;
+    const title = () => (\$('[data-mark="results-plot"] .gtitle') || {}).textContent || '';
+    const option = (m, label) => \$\$('.q-radio, .q-checkbox, .q-btn', mark(m)).find(e => e.textContent.trim().startsWith(label));
+    M().resultsOp('source', 'live:$id');
+    let t = await waitFor(() => M().results_view.source === 'live:$id' && mark('status').textContent.trim() === '$total of $total points solved', 10000);
+    check('Results tab: another run', t >= 0, mark('status').textContent.trim() + ' after ' + t + ' ms');
+    t = await waitFor(() => lines() > 0 && title().startsWith('Amount in each phase'), 10000);
+    check('Results tab: the plot is drawn', t >= 0, title() + ', ' + lines() + ' lines');
+    click(option('kind', 'Carbon gasification efficiency'));
+    t = await waitFor(() => title().startsWith('Carbon gasification efficiency'), 5000);
+    check('Results tab: another plot', t >= 0, title() + ' after ' + t + ' ms');
+    click(option('kind', 'Amount, all phases together'));
+    await waitFor(() => title().startsWith('Amount, all phases'), 5000);
+    const before = lines();
+    click(\$('[data-species] .q-checkbox'));
+    t = await waitFor(() => lines() < before, 5000);
+    check('Results tab: a species is hidden', t >= 0, before + ' -> ' + lines() + ' lines after ' + t + ' ms');
+    click(\$\$('.q-tab', mark('tabs')).find(e => e.textContent.includes('Species')));
+    t = await waitFor(() => M().results_table.table === 'species' && \$\$('tbody tr', mark('table')).length === 10, 5000);
+    check('Results tab: the species table, one page of 10 rows', t >= 0, M().results_table.pagination.rowsNumber + ' rows in all');
+    click(mark('download'));
+    t = await waitFor(() => \$\$('.q-notification').some(n => n.innerText.includes('_tables.zip')), 10000);
+    check('Results tab: Download all as CSV says where the file is', t >= 0, \$\$('.q-notification').map(n => n.innerText.trim()).join(' | '));
+    click(mark('save'));
+    t = await waitFor(() => { const i = \$('[data-mark="save-preview"]'); return i && i.naturalWidth > 100; }, 120000);
+    check('Save plot: the preview is drawn', t >= 0, 'after ' + t + ' ms; ' + (\$('[data-mark="save-summary"]') || {}).textContent);
+    click(\$('[data-mark="save-ok"]'));
+    t = await waitFor(() => !\$('[data-mark="save-dialog"]'), 20000);
+    check('Save plot: saved, and the dialog closes', t >= 0, \$\$('.q-notification').map(n => n.innerText.trim()).join(' | '));
+""")
+
+"""The Results tab in the window; the native dialog is answered with files in a temporary folder."""
+function results_selftest(win, results)
+    run_ = STATE[].pool.runs[end-1]   # the Case tab's run; the last one is the cancelled long run
+    dir = mktempdir()
+    NATIVE_SAVE[] = opts -> joinpath(dir, opts["defaultPath"])
+    append!(results, run(win, results_js(run_.id, run_.total)))
+    files = sort(readdir(dir))
+    kinds = [read(joinpath(dir, f))[1:4] for f in files]
+    report!(results, "Results tab: the files are a PNG and a ZIP",
+            length(files) == 2 && UInt8[0x89, 0x50, 0x4e, 0x47] in kinds && UInt8[0x50, 0x4b, 0x03, 0x04] in kinds, join(files, ", "))
+    return results
+end
 
 """The Queue tab in the window, after a case was queued from the Case tab and has finished."""
 function queue_selftest(win, results)
@@ -304,7 +352,7 @@ function case_selftest(app, win, results; queue)
         finished = wait_until(() -> !isempty(new_runs()) && all(w -> w["state"] == "idle", status(state.pool)["workers"]); timeout=120)
         report!(results, "Case tab: the queued case runs (5 points, saved below the results folder)", finished,
                 join(new_runs(), ", "))
-        finished && queue_selftest(win, results)
+        finished && (queue_selftest(win, results); results_selftest(win, results))
     end
     rm(dir; recursive=true, force=true)
     return results

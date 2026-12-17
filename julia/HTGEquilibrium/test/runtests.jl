@@ -20,6 +20,7 @@ using Test
     include("test_optimizer.jl")
     include("test_equilibrium.jl")
     include("test_results.jl")
+    include("test_plots.jl")
     include("test_sweep.jl")
     include("test_queue.jl")
     include("test_cli.jl")

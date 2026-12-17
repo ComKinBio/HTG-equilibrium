@@ -49,7 +49,8 @@ export EOSFailure, PhaseError, Phase, SolidPhase, FluidPhase, ElectrolytePhase, 
        build_pcsaft_model, gibbs, gibbs_and_mu, mu_at, lnphi, hessian, gibbs_full
 export Alternative, Result, n_results, notes, for_alternative, species_table, phase_summary, SweepResult, results,
        alternatives_table, read_choices, write_choices, apply_choices, CHOICES_FILE, ALTERNATIVE_COLUMNS,
-       RunTables, with_choices, flagged_points, load_saved
+       RunTables, with_choices, flagged_points, load_saved, saved_runs
+export Quantities, PlotSpecs, PlotBuild
 export read_csv, to_csv, csv_text, concat, setcolumn!, insert_column!, take_rows, nrows
 export run_sweep, sweep, preflight, preflight_messages, check, point_text
 export WorkerPool, Run, solve_chain, default_workers, submit, cancel, set_workers, restart, status, shutdown,
@@ -81,6 +82,9 @@ include("standard_states.jl")
 include("model.jl")
 include("phases.jl")
 include("results.jl")
+include("quantities.jl")
+include("plotspec.jl")
+include("plotbuild.jl")
 include("optimizer.jl")
 include("equilibrium.jl")
 include("sweep.jl")
