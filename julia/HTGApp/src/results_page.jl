@@ -7,6 +7,7 @@
 #   results_table    one page of the open table
 #   results_save     the "Save plot" dialog; results_texts: its typed fields
 #                    (sent only when the server changes them); results_preview
+#   results_multi    the dialog of the points with more than one result
 #
 # Every change in the page is one event `results_op` {op, args}. A task of the
 # page's own, on a computing thread, handles them in order, and only when no
@@ -41,7 +42,7 @@ function results_start!(model)
     # While the tab is open: new runs, and new points of a running one.
     errormonitor(Threads.@spawn :default begin
         while isopen(page.queue) && model.isready[] && Stipple.isconnected(model) !== false
-            model.tab[] == "results" && !page.tab.saving && !isready(page.queue) && results_enqueue!(model, Dict("op" => "follow"))
+            model.tab[] == "results" && !page.tab.saving && !page.tab.choosing && !isready(page.queue) && results_enqueue!(model, Dict("op" => "follow"))
             sleep(FOLLOW_PERIOD)
         end
         results_stop!(model, page)
@@ -78,13 +79,14 @@ end
 """Draw the plot and send what changed."""
 function push_results!(model, tab::ResultsTab)
     try
-        # the tab as it is when the dialog is open: it saves the plot it was opened for
-        if !tab.saving
+        # the tab as it is when a dialog is open: the plot is drawn again when it closes
+        if !tab.saving && !tab.choosing
             draw!(tab)
             _push!(model.results_figure, figure(tab))
             _push!(model.results_table, table_view(tab))
         end
         _push!(model.results_view, results_view(tab))
+        _push!(model.results_multi, results_dialog_view(tab))
         if tab.texts_changed
             model.results_texts[] = Dict{String,Any}(tab.texts)
             tab.texts_changed = false
@@ -128,6 +130,24 @@ function results_event!(model, tab::ResultsTab, event)
             tab.selected = nothing
         elseif op == "none"
             tab.selected = String[]
+        elseif op == "multi_open"
+            open_results!(tab)
+        elseif op == "multi_close"
+            close_results!(tab)
+        elseif op == "multi_point"
+            pick_point!(tab, a[1])
+        elseif op == "multi_use"
+            use_result!(tab, a[1])
+        elseif op == "multi_lowest"
+            use_lowest!(tab)
+        elseif op == "multi_show"
+            show_result!(tab, a[1], a[2])
+        elseif op == "multi_apply"
+            apply_results!(tab)
+        elseif op == "multi_compare"
+            start_comparing!(tab)
+        elseif op == "multi_stop"
+            stop_comparing!(tab)
         elseif op == "table_page"
             turn_page!(tab, a[1])
         elseif op == "download"
@@ -375,16 +395,76 @@ function _results_save()
 </q-dialog>"""
 end
 
+"""The banner above the plot: points with more than one result, or comparison mode."""
+_results_banner() = """
+<div v-if="results_view.banner" class="row items-center no-wrap bg-amber-1 q-pa-sm rounded-borders htg-full htg-gap8" data-mark="results-banner">
+  <q-icon name="info" color="warning" size="sm"></q-icon>
+  <div class="text-body2 col-grow htg-shrink">{{ results_view.banner }}</div>
+  <q-btn flat dense no-caps no-wrap color="primary" :label="results_view.comparing ? 'Change' : 'Compare them'" @click="resultsOp('multi_open')" data-mark="multi-open"></q-btn>
+  <q-btn v-if="results_view.comparing" flat dense no-caps no-wrap color="primary" label="Stop comparing" @click="resultsOp('multi_stop')" data-mark="multi-stop"></q-btn>
+</div>"""
+
+"""The dialog of the points with more than one result."""
+function _results_multi()
+    heads = join("<th class=\"text-$(side)\">$(_attr(h))</th>" for (h, side) in (
+        "Result" => "left", "Gibbs energy [kJ / mol C]" => "right", "Above lowest [J / mol C]" => "right", "Gas carbon [%]" => "right",
+        "Starts that found it" => "right", "Use in plots and tables" => "center", "Show when comparing" => "center"))
+    """
+<q-dialog :model-value="!!results_multi.open" @update:model-value="v => v || resultsOp('multi_close')">
+  <q-card class="htg-card" style="width: 64rem; max-width: 100%" data-mark="multi-dialog">
+    <div class="text-h6">$(_attr(MULTI_TITLE))</div>
+    <div class="text-body2 text-grey-8">$(_attr(MULTI_CAPTION))</div>
+    <div class="row no-wrap items-start htg-gap16 htg-full">
+      <q-virtual-scroll :items="results_multi.points || []" separator class="rounded-borders htg-points" v-slot="{ item }" data-mark="multi-points">
+        <q-item :key="item.value" clickable dense :active="item.value == results_multi.point" active-class="bg-blue-1 text-black text-weight-medium"
+           @click="resultsOp('multi_point', item.value)" :data-point="item.value">
+          <q-item-section>{{ item.label }}</q-item-section>
+          <q-item-section v-if="item.used != 'A'" side class="text-caption">uses {{ item.used }}</q-item-section>
+        </q-item>
+      </q-virtual-scroll>
+      <div class="column htg-gap8 col-grow htg-shrink">
+        <div class="htg-full htg-wrap-heads" data-mark="multi-results">$(_table("""
+          <thead><tr>$heads</tr></thead>
+          <tbody><tr v-for="r in results_multi.results || []" :key="r.label" :data-result="r.label">
+            <td class="text-weight-medium">{{ r.label }}</td><td class="text-right">{{ r.gibbs }}</td><td class="text-right">{{ r.above }}</td><td class="text-right">{{ r.gas }}</td>
+            <td class="text-right"><span :class="r.starts ? 'htg-hint' : ''">{{ r.n_starts }}<q-tooltip v-if="r.starts">{{ r.starts }}</q-tooltip></span></td>
+            <td class="text-center"><q-radio :model-value="results_multi.used" :val="r.label" @update:model-value="v => resultsOp('multi_use', v)" dense
+               :aria-label="'Use result ' + r.label"></q-radio></td>
+            <td class="text-center"><q-checkbox :model-value="r.shown" @update:model-value="v => resultsOp('multi_show', r.label, v)" :disable="r.label == 'A'" dense
+               :aria-label="'Show result ' + r.label + ' when comparing'"><q-tooltip v-if="r.label == 'A'">Result A is always drawn.</q-tooltip></q-checkbox></td>
+          </tr></tbody>
+        """))</div>
+        <div class="text-weight-medium q-mt-sm">Largest differences [{{ results_multi.unit }}]</div>
+        <div v-if="(results_multi.differences || []).length" data-mark="multi-differences" class="htg-differences">$(_table("""
+          <thead><tr><th class="text-left">Species</th><th v-for="r in results_multi.results" class="text-right">{{ r.label }}</th></tr></thead>
+          <tbody><tr v-for="d in results_multi.differences" :key="d.name"><td>{{ d.name }}</td><td v-for="v in d.values" class="text-right">{{ v }}</td></tr></tbody>
+        """))</div>
+        <div v-else class="text-caption text-grey-7">The amounts are the same.</div>
+      </div>
+    </div>
+    <div class="row items-center htg-gap8 htg-full">
+      <q-btn flat no-caps color="primary" label="Use A at every point" :disable="!results_multi.others" @click="resultsOp('multi_lowest')" data-mark="multi-lowest"></q-btn>
+      <q-space></q-space>
+      <div v-if="results_multi.changed" class="text-caption text-grey-8" data-mark="multi-changed">The choices are not applied yet.</div>
+      <q-btn flat no-caps color="primary" label="Close" @click="resultsOp('multi_close')" data-mark="multi-close"></q-btn>
+      <q-btn outline no-caps color="primary" label="Compare in plots" @click="resultsOp('multi_compare')" data-mark="multi-compare"></q-btn>
+      <q-btn no-caps color="primary" label="Apply choices" :disable="!results_multi.changed" @click="resultsOp('multi_apply')" data-mark="multi-apply"></q-btn>
+    </div>
+  </q-card>
+</q-dialog>"""
+end
+
 """The Results tab (the panel's content)."""
 results_tab_html() = """
 <div v-if="results_view.ready" class="row no-wrap items-start htg-gap16 htg-full htg-results" data-mark="results-tab">
 $(_results_settings())
 <div class="column htg-gap12 htg-results-main">
-  <div v-if="results_view.banner" class="htg-full">$(_notice("{{ results_view.banner }}"; mark="results-banner"))</div>
+  $(_results_banner())
   $(_results_plot())
   $(_results_tables())
 </div>
 $(_results_save())
+$(_results_multi())
 </div>
 <div v-else class="text-body1 text-grey-7">Starting the Results tab.</div>
 """
@@ -397,6 +477,10 @@ const RESULTS_CSS = """
 .htg-w40 { width: 10rem; }
 .htg-nowrap { white-space: nowrap; flex-shrink: 0; } .htg-results-settings .col-grow { min-width: 0; flex-basis: 0; }
 .htg-species { max-height: 18rem; overflow: auto; width: 100%; }
+.htg-shrink { min-width: 0; flex-basis: 0; }
+.htg-points { width: 14rem; flex-shrink: 0; max-height: 24rem; border: 1px solid rgba(0,0,0,.12); }
+.htg-wrap-heads th { white-space: normal; } .htg-differences { align-self: flex-start; }
+.htg-hint { text-decoration: underline dotted; cursor: help; }
 .htg-swatch { display: inline-block; width: 22px; height: 0; border-top: 3px solid; flex-shrink: 0; }
 .htg-colour { display: inline-block; width: 12px; height: 12px; }
 .htg-plot { width: 100%; height: 32rem; } .htg-plot-tall { height: 44rem; } .htg-plot-fill { width: 100%; height: 100%; }

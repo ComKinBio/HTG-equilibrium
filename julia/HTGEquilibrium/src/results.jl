@@ -363,12 +363,23 @@ end
 _isclose_np(a, b) = abs(a - b) <= 1e-8 + 1e-5 * abs(b)   # numpy.isclose defaults
 _tofloat(x) = x isa Real ? Float64(x) : x isa AbstractString ? something(py_tryfloat(x), NaN) : NaN
 
-"""Rows of `table` at (T, P) (numpy isclose; P only when the table has P_bar)."""
-function _at(table::DataTable, T, P)
-    mask = [_isclose_np(_tofloat(x), T) for x in table["T_C"]]
-    haskey(table, "P_bar") && (mask .&= [_isclose_np(_tofloat(x), P) for x in table["P_bar"]])
-    return mask
+"""
+Rows of `table` per point, for `_at`: looking them up once keeps applying the
+choices of hundreds of points fast.
+"""
+function _rows_by_point(table::DataTable)
+    rows = OrderedDict{Tuple{Float64,Float64},Vector{Int}}()
+    T = table["T_C"]
+    P = haskey(table, "P_bar") ? table["P_bar"] : nothing
+    for i in eachindex(T)
+        push!(get!(() -> Int[], rows, (_tofloat(T[i]), P === nothing ? NaN : _tofloat(P[i]))), i)
+    end
+    return rows
 end
+
+"""Rows at (T, P) (numpy isclose; P only when the table has P_bar)."""
+_at(rows::AbstractDict, T, P) =
+    sort!(reduce(vcat, (r for ((t, p), r) in rows if _isclose_np(t, T) && (isnan(p) || _isclose_np(p, P))); init=Int[]))
 
 _nansum(xs) = sum((Float64(x) for x in xs if !_isnull(x)); init=0.0)
 
@@ -397,17 +408,18 @@ function apply_choices(summary::DataTable, species::DataTable, phases::DataTable
                        [isequal(s, "solved") ? "A" : "" for s in status])
     end
     species_columns = [c for c in alternatives.columns if !(c in ALTERNATIVE_COLUMNS) && haskey(species, c)]
-    for (point, label) in choices
-        T, P = _point(point...)
-        picked = findall(_at(alternatives, T, P) .& [isequal(x, label) for x in alternatives["result"]])
-        (isempty(picked) || label == "A") && continue
-        mask = findall(_at(species, T, P))
+    choices = [(_point(point...)..., label) for (point, label) in choices if label != "A"]
+    isempty(choices) && return summary, species, phases
+    rows = map(_rows_by_point, (; summary, species, phases, alternatives))
+    for (T, P, label) in choices
+        picked = [i for i in _at(rows.alternatives, T, P) if isequal(alternatives["result"][i], label)]
+        isempty(picked) && continue
+        mask = _at(rows.species, T, P)
         length(mask) == length(picked) || continue
         for c in species_columns
             for (k, i) in zip(mask, picked)
                 species.data[c][k] = alternatives[c][i]
             end
-            _reinfer!(species, c)
         end
         phase_of = alternatives["phase"]
         carbon = OrderedDict{Any,Float64}()   # groupby(phase).carbon_mol_per_kg_dry_feed.sum()
@@ -420,7 +432,7 @@ function apply_choices(summary::DataTable, species::DataTable, phases::DataTable
             !haskey(gibbs, phase_of[i]) && !_isnull(g) && (gibbs[phase_of[i]] = Float64(g))
         end
         total_carbon = sum(values(carbon); init=0.0)
-        for k in findall(_at(phases, T, P))
+        for k in _at(rows.phases, T, P)
             phase = phases["phase"][k]
             part = [i for i in picked if isequal(phase_of[i], phase)]
             phases.data["mol_per_mol_C"][k] = _nansum(alternatives["mol_per_mol_C"][part])
@@ -429,19 +441,18 @@ function apply_choices(summary::DataTable, species::DataTable, phases::DataTable
             phases.data["carbon_percent"][k] = total_carbon != 0 ? 100 * get(carbon, phase, 0.0) / total_carbon : 0.0
             haskey(phases, "gibbs_J_per_mol_C") && (phases.data["gibbs_J_per_mol_C"][k] = get(gibbs, phase, 0.0))
         end
-        for c in ("mol_per_mol_C", "g_per_kg_dry_feed", "carbon_percent", "gibbs_J_per_mol_C")
-            haskey(phases, c) && _reinfer!(phases, c)
-        end
-        for k in findall(_at(summary, T, P))
+        for k in _at(rows.summary, T, P)
             summary.data["result"][k] = label
             summary.data["gibbs_J_per_mol_C"][k] = Float64(alternatives["gibbs_J_per_mol_C"][picked[1]])
             haskey(summary, "gas_carbon_percent") &&
                 (summary.data["gas_carbon_percent"][k] =
                      total_carbon != 0 ? 100 * get(carbon, "gas", 0.0) / total_carbon : 0.0)
         end
-        for c in ("result", "gibbs_J_per_mol_C", "gas_carbon_percent")
-            haskey(summary, c) && _reinfer!(summary, c)
-        end
+    end
+    foreach(c -> _reinfer!(species, c), species_columns)
+    for (table, columns) in (phases => ("mol_per_mol_C", "g_per_kg_dry_feed", "carbon_percent", "gibbs_J_per_mol_C"),
+                             summary => ("result", "gibbs_J_per_mol_C", "gas_carbon_percent")), c in columns
+        haskey(table, c) && _reinfer!(table, c)
     end
     return summary, species, phases
 end

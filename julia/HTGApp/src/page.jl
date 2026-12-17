@@ -13,6 +13,9 @@ const STATE = Ref{Union{Nothing,State}}(nothing)
 """Called once per client when its page is connected (`shell.jl` uses it to time the start-up)."""
 const ON_READY = Ref{Any}(nothing)
 
+"""A page has its Case tab, with the species lists (`run_app` then starts the workers)."""
+const PAGE_UP = Threads.Atomic{Bool}(false)
+
 """The tabs: (name, label, Material icon), as in Python's build_page."""
 const TABS = (("case", "Case", "edit_note"), ("queue", "Queue", "queue"), ("results", "Results", "insights"),
               ("compare", "Compare", "compare_arrows"), ("species", "Species", "science"))
@@ -40,6 +43,7 @@ const STATUS_PERIOD = 1.0   # s; Python: ui.timer(1.0, ...)
     @out results_save = Dict{String,Any}("open" => false)
     @out results_texts = Dict{String,Any}()
     @out results_preview = ""
+    @out results_multi = Dict{String,Any}("open" => false)   # points with more than one result
 
     # The Results tab is up to date as soon as it is opened.
     @onchange tab begin

@@ -90,6 +90,11 @@ stand_in(model, case, chain, on_point; stop=() -> false) = (sleep(0.05); for (T,
             @test occursin("Starting 1 worker thread(s)", String(take!(out)))
             @test status_text(state) == "Workers: 1 idle" || timedwait(() -> status_text(state) == "Workers: 1 idle", 60.0) === :ok
             shutdown(state.pool)
+            # the pool starts after `before_pool`, or not at all when the app was closed meanwhile
+            early = State()
+            load!(early; workers=1, warm_up=false, model_args=Dict("user_data" => nothing), out,
+                  before_pool=() -> (@test early.model !== nothing && early.pool === nothing; false))
+            @test early.pool === nothing && isempty(early.problem) && status_text(early) == "Loading the species data"
             # a broken data folder: the status line says so
             bad = State()
             redirect_stderr(devnull) do

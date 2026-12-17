@@ -89,6 +89,9 @@ function run_measured(tables::RunTables)
 end
 
 # ---------------------------------------------------------------- the tab
+"""(T [°C], P [bar])"""
+const Point = Tuple{Float64,Float64}
+
 @kwdef mutable struct ResultsTab
     state::State
     sources::OrderedDict{String,String} = OrderedDict{String,String}()
@@ -118,6 +121,14 @@ end
     line_width::Float64 = state.settings["line_width"] in PS.LINE_WIDTHS ? state.settings["line_width"] : PS.DEFAULT_LINE_WIDTH
     spec::Union{Nothing,PS.PlotSpec} = nothing
     message::String = CHOOSE_RUN
+    # points with more than one result (multiple_results.jl)
+    results::OrderedDict{Point,Vector{String}} = OrderedDict{Point,Vector{String}}()   # the results at each of them
+    comparing::Bool = false                                  # the plots draw them together
+    hidden::Set{Tuple{Point,String}} = Set{Tuple{Point,String}}()   # except these
+    compared::Any = nothing                                  # the tables of each result drawn (see `comparison!`)
+    choosing::Bool = false                                   # the dialog is open
+    point::Int = 1                                           # its point
+    draft::Union{Nothing,Dict{Point,String}} = nothing       # its choices, not applied yet
     # the tables card
     table::String = "summary"
     page::Int = 1
@@ -170,7 +181,9 @@ function read_run!(tab::ResultsTab; other=false)
     tab.read_at, tab.read_seconds = time(), time() - t
     tables = tab.tables
     tab.fractions = tables === nothing ? nothing : run_fractions(tables, tab.state.model)
-    tab.colours = tables === nothing ? OrderedDict{String,Int}() : PB.run_colours(tables.species)
+    # from the tables as saved: choosing another result at a point does not change the colours
+    tab.colours = tables === nothing ? OrderedDict{String,Int}() : PB.run_colours(tables.base[2])
+    read_results!(tab; other)
     if !tab.units_changed   # the units of the Case tab, until changed here
         tab.t_unit, tab.p_unit = tab.state.settings["temperature_unit"], tab.state.settings["pressure_unit"]
     end
@@ -240,7 +253,7 @@ disabled_plots(tab) = tab.tables === nothing || PB.map_available(tab.tables.summ
 disabled_bases(tab) = tab.tables === nothing || tab.fractions !== nothing ? Dict{String,String}() : Dict("total" => Q.NO_TOTAL_MASS)
 
 """PlotOptions of the settings panel."""
-function options(tab::ResultsTab)
+function options(tab::ResultsTab; species=tab.selected)
     s, a = something(tab.fractions, (nothing, 0.0))
     tables = tab.tables
     column = tab.x_axis == "T" ? "P_bar" : "T_C"
@@ -248,7 +261,7 @@ function options(tab::ResultsTab)
     chosen = get(tab.fixed, column, NaN)
     i = findfirst(v -> Q.same(v, chosen), values)
     return PB.PlotOptions(; x_axis=tab.x_axis, fixed=i === nothing ? nothing : values[i], amount=tab.amount, basis=tab.basis, s, a,
-                          species=tab.selected, include_water=tab.include_water, log=tab.log, composition=tab.composition,
+                          species, include_water=tab.include_water, log=tab.log, composition=tab.composition,
                           exclude_water=tab.exclude_water, map_item=map_item(tab),
                           cutoff_C=tables === nothing || tables.case === nothing ? nothing : tables.case.aqueous_cutoff_C,
                           measured=tables === nothing ? nothing : run_measured(tables), colours=tab.colours, t_unit=tab.t_unit, p_unit=tab.p_unit)
@@ -257,9 +270,13 @@ end
 """The chosen map item, or the first one when this run does not have it."""
 map_item(tab) = tab.tables === nothing || haskey(PB.map_items(tab.tables), tab.map_item) ? tab.map_item : PB.CGE_ITEM
 
-"""Species drawn now (without water)."""
-shown_species(tab::ResultsTab, o=options(tab)) =
-    tab.selected !== nothing ? tab.selected : tab.tables === nothing ? String[] : PB.largest_species(tab.kind, tab.tables, o)
+"""Species drawn now (without water): the ticked ones, else the largest (in any of the results drawn)."""
+function shown_species(tab::ResultsTab, o=options(tab))
+    tab.selected === nothing || return tab.selected
+    tab.tables === nothing && return String[]
+    tables, others = drawn_tables(tab)
+    return PB.largest_species(tab.kind, tables, o; others=values(others))
+end
 
 """Tick or untick a species in the list."""
 function tick!(tab::ResultsTab, name, on)
@@ -274,7 +291,9 @@ function draw!(tab::ResultsTab)
     tab.spec, tab.message = nothing, isempty(tab.sources) ? NO_RUNS : CHOOSE_RUN
     tab.tables === nothing && return tab
     try
-        tab.spec = PB.build_plot(tab.kind, tab.tables, options(tab))
+        tables, others = drawn_tables(tab)
+        tab.spec = isempty(others) ? PB.build_plot(tab.kind, tables, options(tab)) :
+                   PB.compare_plot(tab.kind, tables, others, compared_points(tab), options(tab; species=shown_species(tab)); dashes=compared_dashes(tab))
         tab.message = tab.spec.message
     catch exc
         exc isa InterruptException && rethrow()
@@ -293,15 +312,6 @@ end
 
 _choices(dict, disabled=Dict{String,String}()) = [_d(; value=k, label=v, disable=haskey(disabled, k)) for (k, v) in dict]
 
-"""Banner text: points with more than one result (the dialog for them is not ported yet)."""
-function banner(tables::RunTables)
-    n, total = length(flagged_points(tables)), nrows(tables.summary)
-    n == 0 && return ""
-    return "$n of $(plural(total, "point")) ended at more than one result (different starting points gave different minima). " *
-           (isempty(tables.choices) ? "Plots and tables use the one with the lowest Gibbs energy." :
-            "Plots and tables use the results chosen for this run (choices.toml).")
-end
-
 """Everything the settings panel and the plot's header show."""
 function results_view(tab::ResultsTab)
     o, tables = options(tab), tab.tables
@@ -312,12 +322,12 @@ function results_view(tab::ResultsTab)
     items = tables === nothing ? OrderedDict{String,String}() : PB.map_items(tables, o.amount, o.basis)
     species_plot = tab.kind in PB.SPECIES_PLOTS
     shown = species_plot ? Set(shown_species(tab, o)) : Set{String}()
-    names = tables === nothing || !species_plot ? String[] : filter(!=(Q.WATER), PB.species_choices(tables.species, tab.colours))
+    names = tables === nothing || !species_plot ? String[] : filter(!=(Q.WATER), drawn_species(tab))
     style(name) = PS.resolve_style(PS.Series(; x=[], y=[], name, colour=get(tab.colours, name, 0)), tab.theme)
     return Dict{String,Any}(
         "ready" => true, "sources" => [_d(; value=k, label=v) for (k, v) in tab.sources], "source" => tab.source, "has_run" => tables !== nothing,
         "status" => tables === nothing ? "" : "$(Q.n_solved(tables.summary)) of $(plural(isempty(tables.summary) ? 0 : nrows(tables.summary), "point")) solved",
-        "banner" => tables === nothing ? "" : banner(tables),
+        "banner" => banner(tab), "comparing" => tab.comparing,
         "kind" => tab.kind, "kinds" => _choices(PB.PLOTS, disabled_plots(tab)), "kind_reason" => join(values(disabled_plots(tab)), " "),
         "map_item" => o.map_item, "map_items" => _choices(items),
         "amount" => tab.amount, "basis" => tab.basis, "bases" => _choices(Q.BASIS_OPTIONS, disabled_bases(tab)),

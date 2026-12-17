@@ -148,6 +148,75 @@ named(panel) = Dict(s.name => s for s in panel.series)
         @test PB.build_plot("map", both, PB.PlotOptions(map_item="species:gas:methane")).title == "T–P map · methane, gas"
     end
 
+    # three results: B at 400 °C has more CO2, an organic liquid and no solid; B and C exist at 500 °C
+    function with_results(; P=240.0)
+        alternatives = OrderedDict{String,Any}[]
+        function add!(T, label, gibbs, changes=Dict())
+            for row in (t.species.columns,), k in 1:nrows(t.species)
+                t.species["T_C"][k] == T || continue
+                r = OrderedDict{String,Any}(c => t.species[c][k] for c in row)
+                factor = get(changes, (r["phase"], r["species"]), 1.0)
+                for c in ("mol_per_mol_C", "mol_per_kg_dry_feed", "g_per_kg_dry_feed", "carbon_mol_per_kg_dry_feed")
+                    r[c] *= factor
+                end
+                push!(alternatives, merge!(r, OrderedDict{String,Any}("result" => label, "gibbs_J_per_mol_C" => gibbs, "n_starts" => 1, "start_labels" => "start $label")))
+            end
+        end
+        add!(400.0, "A", -1e6)
+        add!(400.0, "B", -1e6 + 120, Dict(("gas", "carbon dioxide") => 1.5, ("solid", "carbon") => 0.0))
+        add!(500.0, "A", -1e6)
+        add!(500.0, "B", -1e6 + 30, Dict(("gas", "methane") => 2.0))
+        add!(500.0, "C", -1e6 + 900, Dict(("gas", "hydrogen") => 3.0))
+        return RunTables("results", nothing, t.base...; alternatives=DataTable(alternatives))
+    end
+
+    @testset "several results drawn together" begin
+        r = with_results()
+        points = Dict("B" => [(400.0, 240.0), (500.0, 240.0)], "C" => [(500.0, 240.0)])
+        others = OrderedDict(l => with_choices(r, Dict(p => l for p in points[l])) for l in ("B", "C"))
+        spec = PB.compare_plot("phases", r, others, points)
+        @test [(s.dash, s.label) for s in spec.line_styles] ==
+              [("solid", "Result A (lowest Gibbs energy)"), ("dash", "Result B"), ("dot", "Result C")]
+        gas = spec.panels[1]
+        line(name) = only(s for s in gas.series if s.name == name && s.lines)
+        marks(name) = only(s for s in gas.series if s.name == name && s.marker == "circle-open")
+        @test line("carbon dioxide").dash == "solid" && isequal(line("carbon dioxide").y, [10, 20, NaN, 25])
+        @test line("carbon dioxide (B)").dash == "dash" && !line("carbon dioxide (B)").legend
+        @test isequal(line("carbon dioxide (B)").y, [10, 30, NaN, 25]) && marks("carbon dioxide (B)").x == [400, 500]
+        # from the previous to the next point only
+        @test isequal(line("hydrogen (C)").y, [NaN, NaN, NaN, 45]) && line("hydrogen (C)").dash == "dot" && marks("hydrogen (C)").x == [500]
+        @test [(b.x0, b.x1, b.label) for b in gas.bands] == [(300, 500, "more than one result")]
+        @test isempty(PB.build_plot("phases", r).panels[1].bands) && isempty(spec.panels[4])
+        # the line styles stay with the results when only some are in the plot
+        @test PB.compare_plot("cge", r, OrderedDict("C" => others["C"]), points; dashes=Dict("C" => "dot")).line_styles[2] == PS.LineStyle("dot", "Result C")
+        # nothing to compare at this temperature, and never in the map
+        along_P = PB.PlotOptions(x_axis="P", fixed=300.0)
+        @test isempty(PB.compare_plot("total", r, others, points, along_P).line_styles)
+        @test PB.flagged_x(points["B"], r, PB.PlotOptions(t_unit="K")) ≈ [673.15, 773.15] && isempty(PB.flagged_x(points["B"], r, along_P))
+        @test PB.build_plot("map", r).title == PB.compare_plot("map", r, others, points).title
+        @test PS.result_dash.(1:5) == ["solid", "dash", "dot", "dashdot", "dash"]
+        # species that are only large in another result count among the largest
+        @test PB.largest_species("total", r, PB.PlotOptions(fixed=240.0), 3; others=values(others)) == ["hydrogen", "carbon dioxide", "methane"]
+    end
+
+    @testset "a phase that only another result has" begin
+        amounts = OrderedDict(T => filter(p -> p.first[1] != "solid", items) for (T, items) in AMOUNTS)
+        changed = OrderedDict(T => copy(items) for (T, items) in amounts)
+        changed[400][("solid", "carbon")] = 8.0
+        points = Dict("B" => [(400.0, 240.0)])
+        for (log, zero_) in ((false, 0.0), (true, NaN))
+            spec = PB.compare_plot("phases", make_tables(amounts), OrderedDict("B" => make_tables(changed)), points, PB.PlotOptions(; log, species=["carbon"]))
+            a, b, mark = spec.panels[3].series
+            @test !isempty(spec.panels[3]) && isempty(PB.build_plot("phases", make_tables(amounts)).panels[3])
+            @test a.name == "carbon" && a.legend && a.dash == "solid" && isequal(a.y, [zero_, zero_, NaN, zero_])
+            @test b.name == "carbon (B)" && b.y[2] == 8 && mark.y == [8]
+        end
+        # the same for a line of "Carbon in each phase"
+        spec = PB.compare_plot("carbon", make_tables(amounts), OrderedDict("B" => make_tables(changed)), points)
+        solid = [s for s in spec.panels[1].series if s.key == "solid"]
+        @test [s.legend for s in solid] == [true, false, false] && isequal(solid[1].y, [0, 0, NaN, 0])
+    end
+
     @testset "no solved point: a message in every plot" begin
         empty = RunTables("new", nothing, DataTable(), DataTable(), DataTable())
         failed = make_tables(OrderedDict{Int,Any}(); failed=(300, 400))
