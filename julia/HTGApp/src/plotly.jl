@@ -88,6 +88,10 @@ function plotly_figure(spec::PlotSpecs.PlotSpec, theme="Default", line_width=2; 
         extent === nothing || (pad = 0.03 * (extent[2] - extent[1]); x["range"] = [extent[1] - pad, extent[2] + pad])
         panel.log && (y["type"] = "log"; y["exponentformat"] = "power")
     end
+    for label in unique(b.label for p in spec.panels for b in p.bands if !isempty(b.label))
+        push!(traces, _d(; type="scatter", x=Any[nothing], y=Any[nothing], mode="markers", name=label, legendgroup="line styles",
+                         marker=_d(; symbol="square", size=14, color=BAND_COLOUR, opacity=0.3)))
+    end
     for style in spec.line_styles
         push!(traces, _d(; type="scatter", x=Any[nothing], y=Any[nothing], mode="lines", name=style.label, legendgroup="line styles",
                          line=_d(; color=PlotSpecs.NEUTRAL, dash=style.dash, width=line_width)))

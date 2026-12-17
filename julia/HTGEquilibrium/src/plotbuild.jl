@@ -132,11 +132,14 @@ function plot_values(kind, tables, o::PlotOptions)
     throw(ArgumentError("\"$kind\" has no species"))
 end
 
-"""The `n` largest species of the plot at the fixed value (no water): the "Largest 8" button."""
-function largest_species(kind, tables, o::PlotOptions, n=LARGEST)
+"""
+The `n` largest species of the plot at the fixed value (no water): the "Largest 8"
+button. With `others` (tables of the same run with other results) the largest in any of them.
+"""
+function largest_species(kind, tables, o::PlotOptions, n=LARGEST; others=())
     kind in SPECIES_PLOTS || return String[]
     fixed = fixed_value(tables, o)
-    long = plot_values(kind, tables, o)
+    long = reduce(vcat, (plot_values(kind, t, o) for t in others); init=plot_values(kind, tables, o))
     return Q.largest(filter(r -> fixed === nothing || Q.same(Q.on(r, fixed_column(o)), fixed), long), n)
 end
 
@@ -292,6 +295,32 @@ function tp_map(tables, o::PlotOptions)
                       colourbar=String(chopsuffix(unit_text, "]")))
     return PlotSpec(; title=_title("map", name), kind="map",
                     panels=[Panel(; x_label=axis_label(o, "T_C"), y_label=axis_label(o, "P_bar"), heatmap, key="map")])
+end
+
+# ---------------------------------------------------------------- comparing the results of one run
+"""The points [(T_C, P_bar), ...] that lie in the plot, as x values in the display unit."""
+function flagged_x(points, tables, o::PlotOptions)
+    fixed = fixed_value(tables, o)
+    here(T, P) = fixed !== nothing && Q.same(o.x_axis == "T" ? P : T, fixed)
+    return Float64[convert_(o, x_column(o), o.x_axis == "T" ? T : P) for (T, P) in points if here(T, P)]
+end
+
+"""
+    compare_plot(kind, tables, others, points, options; dashes) -> PlotSpec
+
+A plot with several results of one run drawn together (`compare_results`).
+`tables` has result A at every point, `others` {label => tables with that result
+at `points[label]`}. Results without a point in this plot are left out; the map
+shows `tables` only.
+"""
+function compare_plot(kind, tables, others, points, o::PlotOptions=PlotOptions(); dashes=nothing)
+    base = build_plot(kind, tables, o)
+    (kind == "map" || !isempty(base.message)) && return base
+    flagged = OrderedDict(label => flagged_x(points[label], tables, o) for label in keys(others))
+    filter!(((_, xs),) -> !isempty(xs), flagged)
+    isempty(flagged) && return base
+    plots = OrderedDict(label => build_plot(kind, others[label], o) for label in keys(flagged))
+    return dashes === nothing ? compare_results(base, plots, flagged) : compare_results(base, plots, flagged; dashes)
 end
 
 const _BUILDERS = Dict("total" => amount_total, "phases" => amount_by_phase, "gas" => gas_composition,

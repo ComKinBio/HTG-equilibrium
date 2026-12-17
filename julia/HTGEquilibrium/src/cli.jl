@@ -145,8 +145,8 @@ usage: htg gui [-h] [--browser] [--workers WORKERS] [--port PORT]
                [--host HOST] [--results RESULTS] [--cases CASES]
                [--no-browser] [--user-data DIR] [--no-user-species]""", """
 
-The Julia version has the window, header, status line and tabs; the tabs
-themselves are not ported yet (for them use the Python app: uv run htg gui).
+The Julia version has the Case, Queue and Results tabs. The Compare and Species
+tabs are not ported yet (for them use the Python app: uv run htg gui).
 
 options:
   -h, --help         show this help message and exit

@@ -54,12 +54,17 @@ function case_start!(model)
             exc isa InterruptException && rethrow()
             @error "The Case tab could not start" exception = (exc, catch_backtrace())
         end
+        case_shown()
         for event in page.queue
             event === :species ? case_species_changed!(model) : case_event!(model, event)
+            case_shown()
         end
     end)
     return page
 end
+
+"""Note that a page has the Case tab with the species lists."""
+case_shown() = (STATE[] === nothing || STATE[].model === nothing || (PAGE_UP[] = true); nothing)
 
 """The page went away: its event task ends and the page is forgotten."""
 function case_stop!(model)
@@ -314,6 +319,10 @@ _notice(text; mark="case-notice", extra="") =
     """<div class="row items-center no-wrap bg-amber-1 q-pa-sm rounded-borders htg-full q-gutter-x-sm" data-mark="$mark" $extra>""" *
     """<q-icon name="info" color="warning" size="sm"></q-icon><div class="text-body2">$text</div></div>"""
 
+"""A q-markup-table written out: a browser drops `<tr>` and the like outside a real `<table>`."""
+_table(content) =
+    """<div class="q-markup-table q-table__container q-table--dense q-table--flat"><table class="q-table">$content</table></div>"""
+
 _caption(text, class="") = """<div class="text-caption text-grey-7 $class">$(_attr(text))</div>"""
 
 _remove(op, arg, mark="") =
@@ -367,8 +376,8 @@ function _conditions_card()
 <div v-if="case_view.conditions.band" class="htg-full">$(_notice("{{ case_view.conditions.band }}"; mark="case-band"))</div>
 <q-expansion-item dense label="Input formats" :model-value="case_view.conditions.formats_open"
    @update:model-value="v => { case_view.conditions.formats_open = v; caseOp('formats', v) }" class="htg-full" data-mark="case-input-formats">
-  <q-markup-table dense flat><thead><tr><th class="text-left">Format</th><th class="text-left">Type</th><th class="text-left">Gives</th></tr></thead>
-  <tbody>$formats</tbody></q-markup-table>
+  $(_table("""<thead><tr><th class="text-left">Format</th><th class="text-left">Type</th><th class="text-left">Gives</th></tr></thead>
+  <tbody>$formats</tbody>"""))
 </q-expansion-item>""")
 end
 

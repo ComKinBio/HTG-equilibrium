@@ -114,18 +114,21 @@ function status_text(state::State)
 end
 
 """
-    load!(state; workers=nothing, model_args=Dict(), warm_up=true, out=stdout) -> state
+    load!(state; workers=nothing, model_args=Dict(), warm_up=true, out=stdout, before_pool=() -> true) -> state
 
 Load the model and start the worker pool (Python did this before opening the
 window; the app now runs it in a background task). `workers`: worker threads
 (default `default_workers()`; at most the threads Julia has, less one for the
-app itself: `worker_limit`). Errors are kept
-in `state.problem` and printed.
+app itself: `worker_limit`). `before_pool()` is called between the two and may
+wait; the pool is not started if it returns false. Errors are kept in
+`state.problem` and printed.
 """
-function load!(state::State; workers=nothing, model_args=Dict{String,Any}(), warm_up=true, out::IO=stdout)
+function load!(state::State; workers=nothing, model_args=Dict{String,Any}(), warm_up=true, out::IO=stdout,
+               before_pool=() -> true)
     try
         model = load_model_from_args(OrderedDict{String,Any}(String(k) => v for (k, v) in model_args))
         use_model!(state, model)
+        before_pool() || return state
         n = min(workers === nothing ? default_workers() : worker_threads(workers, out), worker_limit())
         pool = WorkerPool(n; model, warm_up)
         println(out, "Starting $n worker thread(s) (the first results take about a minute while Julia compiles)")

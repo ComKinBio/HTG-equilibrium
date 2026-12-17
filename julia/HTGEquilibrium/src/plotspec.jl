@@ -18,7 +18,7 @@ module PlotSpecs
 
 using ..HTGEquilibrium: OrderedDict, py_format_g
 
-export Series, VLine, Band, Heatmap, LineStyle, Panel, PlotSpec, NEUTRAL, assign_colours, resolve_style
+export Series, VLine, Band, Heatmap, LineStyle, Panel, PlotSpec, NEUTRAL, assign_colours, resolve_style, compare_results
 
 # ---------------------------------------------------------------- look
 const PALETTES = OrderedDict(
@@ -162,6 +162,84 @@ function x_extent(panel::Panel)
     isempty(xs) && return nothing
     lo, hi = extrema(xs)
     return hi > lo ? (lo, hi) : nothing
+end
+
+# ---------------------------------------------------------------- comparing the results of one run
+"""Line styles of results A, B, C, ... in comparison mode: only A is solid (more than four repeat the others)."""
+result_dash(i) = i == 1 ? DASHES[1] : DASHES[1+mod1(i - 1, length(DASHES) - 1)]
+
+"""
+    compare_results(base, others, flagged; dashes, description, band_label) -> PlotSpec
+
+The comparison plot: result A everywhere, other results only around the points that have them.
+
+- `base`: the plot of result A
+- `others`: {label => the same plot with that result at its points}
+- `flagged`: {label => x values (as plotted) of the points where that result is drawn}
+- `dashes`: {label => line style}; by default in the order of `others` (`result_dash`)
+- `description`: what result A is, for the line-style legend
+
+Each other result is drawn from the previous to the next point around its
+points, with open circles at them. The ranges are shaded. A line or phase that
+only another result has gets a line of result A too (zero). Python left such a
+phase out, and gave such a line no legend entry.
+"""
+function compare_results(base::PlotSpec, others, flagged; dashes=Dict(l => result_dash(i + 1) for (i, l) in enumerate(keys(others))),
+                         description="lowest Gibbs energy", band_label="more than one result")
+    spec = deepcopy(base)
+    spec.line_styles = [LineStyle(result_dash(1), "Result A" * (isempty(description) ? "" : " ($description)"));
+                        [LineStyle(dashes[label], "Result $label") for label in keys(others)]]
+    for (label, other) in others, (i, alt) in enumerate(other.panels)
+        (isempty(alt) || alt.heatmap !== nothing) && continue
+        if isempty(spec.panels[i])
+            spec.panels[i] = deepcopy(alt)
+            spec.panels[i].series = [s.measured ? deepcopy(s) : _zero(s, alt.log) for s in alt.series]
+        end
+    end
+    for panel in spec.panels, s in panel.series
+        s.lines && !s.measured && (s.dash = result_dash(1))
+    end
+    for (label, other) in others, (panel, alt) in zip(spec.panels, other.panels)
+        (isempty(alt) || alt.heatmap !== nothing) && continue
+        for s in alt.series
+            s.lines && !s.measured || continue
+            y, marks = _window(s.x, s.y, flagged[label])
+            any(isfinite, y) || continue
+            any(b -> b.key == s.key && b.lines, panel.series) || push!(panel.series, _zero(s, alt.log))
+            look = (name="$(s.name) ($label)", s.colour, s.key, dash=dashes[label], legend=false)
+            push!(panel.series, Series(; x=copy(s.x), y, marker=nothing, look...))
+            push!(panel.series, Series(; x=s.x[marks], y=s.y[marks], marker="circle-open", lines=false, look...))
+        end
+    end
+    points = sort!(unique(x for xs in values(flagged) for x in xs))
+    for panel in spec.panels
+        isempty(panel) || panel.heatmap !== nothing || isempty(panel.series) ||
+            append!(panel.bands, _bands(panel.series[1].x, points, band_label))
+    end
+    return spec
+end
+
+"""Result A's line where only another result has one: zero at the solved points (nothing on a log axis)."""
+_zero(s::Series, log) = Series(; x=copy(s.x), y=log ? fill(NaN, length(s.y)) : 0 .* s.y, s.name, s.colour, s.key, dash=result_dash(1), s.marker)
+
+_near(a, b) = abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+"""(y from the previous to the next point around each flagged x and NaN elsewhere, indices of the flagged x)."""
+function _window(x, y, flagged)
+    marks = findall(v -> any(f -> _near(v, f), flagged), x)
+    keep = Set(k for j in marks for k in j-1:j+1)
+    return [k in keep ? v : NaN for (k, v) in enumerate(y)], marks
+end
+
+"""Shaded ranges from the previous to the next point around the flagged x, merged."""
+function _bands(x, flagged, label)
+    xs = sort(x)
+    ranges = Tuple{Float64,Float64}[]
+    for j in findall(v -> any(f -> _near(v, f), flagged), xs)
+        lo, hi = xs[max(j - 1, 1)], xs[min(j + 1, length(xs))]
+        !isempty(ranges) && lo <= ranges[end][2] ? (ranges[end] = (ranges[end][1], max(hi, ranges[end][2]))) : push!(ranges, (lo, hi))
+    end
+    return [Band(; x0, x1, label) for (x0, x1) in ranges if x1 > x0]
 end
 
 # ---------------------------------------------------------------- layouts of plot files

@@ -2,7 +2,9 @@
 # hand-made result tables. The page itself is checked by the self-test.
 using HTGApp: ResultsTab, sources, refresh_sources!, select_source!, follow!, choose!, tick!, draw!, figure, results_view,
               run_fractions, table_view, turn_page!, tables_zip, stem, open_save!, choose_layout!, save_view, save_choices,
-              preview!, plot_file!, results_tab_html, MAP_NEEDS_GRID, NO_RUNS, CHOOSE_RUN, ZipArchives
+              preview!, plot_file!, results_tab_html, MAP_NEEDS_GRID, NO_RUNS, CHOOSE_RUN, ZipArchives,
+              stand_in_run, open_results!, close_results!, pick_point!, use_result!, use_lowest!, show_result!, apply_results!, start_comparing!,
+              stop_comparing!, results_dialog_view, point_results, largest_differences, used_results, MULTI_TITLE, MULTI_CAPTION, NOTHING_TO_COMPARE, NO_FOLDER
 using HTGEquilibrium: Quantities, PlotSpecs, export_defaults
 include(joinpath(@__DIR__, "..", "..", "HTGEquilibrium", "test", "plot_tables.jl"))
 using .PlotTables: make_tables
@@ -237,6 +239,117 @@ labels(list) = [o["label"] for o in list]
         @test ZipArchives.zip_readentry(zip, "summary.csv", String) == csv_text(tab.tables.summary) && stem(tab) == "grid"
     end
 
+    # 300 and 400 °C at 240 and 260 bar; results A and B at 400 °C (Python: tests/test_multiple_results.py)
+    @testset "points with more than one result" begin
+        folder = stand_in_run(joinpath(results, "several"))
+        low, high = (400.0, 240.0), (400.0, 260.0)
+        BANNER = "2 of 4 points ended at more than one result (different starting points gave different minima). Plots and tables use the lowest Gibbs energy"
+        tab = shown(folder)
+        @test collect(tab.results) == [low => ["A", "B"], high => ["A", "B"]]
+        v = results_view(tab)
+        @test v["banner"] == BANNER * "." && !v["comparing"] && !results_dialog_view(tab)["open"]
+        @test results_view(shown())["banner"] == "" && !open_results!(shown()).choosing   # a run without such points
+
+        a, b = point_results(tab.tables, low)
+        @test (a.label, a.gibbs, a.above, a.n_starts, a.starts) == ("A", -1.5e5, 0, 3, "lp; random 1; random 2")
+        @test b.above ≈ 120 && a.gas ≈ 100 * 100 / 108.5 && b.gas ≈ 100 * 108 / 108.5
+        d = largest_differences(tab.tables, low)
+        @test [x.name for x in d] == ["Gas · methane", "Solid · carbon"] && d[1].values ≈ [10, 18] && d[2].values ≈ [8, 0]
+        @test largest_differences(tab.tables, low, PlotBuild.PlotOptions(; amount="g", basis="total", s=0.5))[1].values ≈ [60, 108]
+
+        @testset "the dialog: choose, apply, save" begin
+            v = results_dialog_view(open_results!(tab))
+            @test v["open"] && labels(v["points"]) == ["400 °C · 240 bar", "400 °C · 260 bar"] && v["point"] == 1
+            @test [(r["label"], r["gibbs"], r["above"], r["n_starts"], r["shown"]) for r in v["results"]] == [("A", "-150", "0", 3, true), ("B", "-149.88", "120", 1, true)]
+            @test v["used"] == "A" && !v["changed"] && !v["others"] && v["unit"] == "mol / kg dry feed" && v["differences"][1]["values"] == ["10", "18"]
+            use_result!(tab, "Z")   # not a result of this point
+            @test !results_dialog_view(tab)["changed"]
+            use_result!(tab, "B")
+            v = results_dialog_view(tab)
+            @test v["changed"] && v["used"] == "B" && v["points"][1]["used"] == "B" && v["points"][2]["used"] == "A"
+            @test tab.tables.choices == Dict() && results_dialog_view(pick_point!(tab, 2))["used"] == "A"
+            @test !results_dialog_view(close_results!(tab))["open"] && !results_dialog_view(open_results!(tab))["changed"]   # closing forgets it
+            close_results!(tab)
+            colours = copy(tab.colours)
+            draw!(apply_results!(use_result!(open_results!(tab), "B")))
+            @test read_choices(folder) == Dict(low => "B") && results_view(tab)["banner"] == BANNER * ", except at 1 point where you chose another result."
+            @test lines(tab)["methane"].y == [10, 18] && tab.tables.summary["result"] == ["A", "B", "A", "A"] && tab.colours == colours
+            @test any(r -> get(r, "result", "") == "B", table_view(tab)["rows"])
+            again = shown(folder)   # read from the folder
+            @test used_results(again) == Dict(low => "B", high => "A") && again.colours == colours
+            # back to A at every point: the file is removed
+            v = results_dialog_view(use_lowest!(open_results!(tab)))
+            @test v["changed"] && !v["others"]
+            draw!(apply_results!(tab))
+            @test !isfile(joinpath(folder, "choices.toml")) && lines(tab)["methane"].y == [10, 10] && isempty(tab.notifications)
+            # a label that is not a result of the point counts as A
+            write(joinpath(folder, "choices.toml"), "[[point]]\nT_C = 400\nP_bar = 240\nresult = \"Z\"\n")
+            @test used_results(shown(folder))[low] == "A" && endswith(results_view(shown(folder))["banner"], "Gibbs energy.")
+            rm(joinpath(folder, "choices.toml"))
+        end
+
+        @testset "comparing" begin
+            draw!(apply_results!(use_result!(open_results!(tab), "B")))   # comparing shows A and B, whatever is chosen
+            open_results!(tab)
+            show_result!(tab, "A", false)   # always drawn
+            @test results_dialog_view(tab)["results"][1]["shown"]
+            use_result!(pick_point!(tab, 2), "B")
+            v = results_view(draw!(start_comparing!(tab)))
+            @test v["comparing"] && v["banner"] == "Comparing results at 1 point in this plot (2 in the run): A (solid, lowest Gibbs energy) and B (dashed). Elsewhere there is only one result."
+            @test lines(tab)["methane"].y == [10, 10] && [s.label for s in tab.spec.line_styles] == ["Result A (lowest Gibbs energy)", "Result B"]
+            extra = [s for s in tab.spec.panels[1].series if s.name == "methane (B)"]
+            @test [s.y for s in extra] == [[10, 18], [18]] && extra[1].dash == "dash"
+            fig = figure(tab)
+            @test "Result B" in [t["name"] for t in fig["data"]] && "more than one result" in [t["name"] for t in fig["data"]] && any(s["type"] == "rect" for s in fig["layout"]["shapes"])
+            # "Change" shows the choice that was not applied before comparing
+            v = results_dialog_view(open_results!(tab))
+            @test v["point"] == 2 && v["used"] == "B" && v["changed"]
+            close_results!(tab)
+            # against pressure both points are in the plot, at the chosen temperature only
+            set!(tab, :x_axis, "P")
+            @test results_view(tab)["banner"] == "The 2 points to compare are not at 300 °C. Choose another temperature." && isempty(tab.spec.line_styles)
+            set!(tab, :fixed, 400.0)
+            @test startswith(results_view(tab)["banner"], "Comparing results at 2 points: A (solid")
+            for kind in ("total", "gas", "cge", "carbon")
+                @test length(set!(tab, :kind, kind).spec.line_styles) == 2
+            end
+            set!(tab, :kind, "map")
+            @test isempty(tab.spec.line_styles) && startswith(results_view(tab)["banner"], "The T–P map cannot show several results together.")
+            set!(tab, :kind, "phases")
+            @test startswith(preview!(open_save!(tab)), "data:image/png;base64,") && isempty(tab.save_problem)   # the plot file shows both
+            tab.saving = false
+            # without a ticked result at a point
+            show_result!(pick_point!(open_results!(tab), 1), "B", false)
+            draw!(start_comparing!(tab))
+            @test results_view(tab)["banner"] == "Comparing results at 1 point: A (solid, lowest Gibbs energy) and B (dashed). Elsewhere only result A is drawn."
+            show_result!(pick_point!(open_results!(tab), 2), "B", false)
+            start_comparing!(tab)
+            @test tab.choosing && tab.notifications == [(NOTHING_TO_COMPARE, "warning")]   # the dialog stays open
+            @test !close_results!(tab).comparing && draw!(tab).spec !== nothing
+            show_result!(tab, "B", true)
+            @test !stop_comparing!(start_comparing!(tab)).comparing && isempty(draw!(tab).spec.line_styles) && lines(tab)["methane"].y == [18, 10]
+            # another run starts without it
+            start_comparing!(tab)
+            select_source!(tab, "saved:$grid")
+            @test !tab.comparing && isempty(tab.hidden) && isempty(tab.results)
+        end
+
+        @testset "choices that cannot be saved" begin
+            tab = shown(folder)
+            t = tab.tables
+            tab.tables = RunTables(t.label, t.case, t.base...; alternatives=t.alternatives)   # no folder
+            draw!(apply_results!(use_result!(open_results!(tab), "B")))
+            @test tab.notifications == [(NO_FOLDER, "info")] && lines(tab)["methane"].y == [10, 18]
+            empty!(tab.notifications)
+            blocked = joinpath(work, "a_file")
+            write(blocked, "")
+            tab.tables = RunTables(t.label, t.case, t.base...; alternatives=t.alternatives, path=joinpath(blocked, "run"))
+            draw!(apply_results!(use_result!(open_results!(tab), "B")))
+            @test startswith(tab.notifications[1][1], "Could not save the choices: ") && tab.notifications[1][2] == "negative" && lines(tab)["methane"].y == [10, 18]
+        end
+        rm(folder; recursive=true)
+    end
+
     @testset "Save plot" begin
         tab = open_save!(shown())
         v = save_view(tab)
@@ -274,7 +387,8 @@ labels(list) = [o["label"] for o in list]
 
     @testset "markup" begin
         html = results_tab_html()
-        for word in ("label=\"Run\"", "label=\"Largest 8\"", "label=\"Save plot…\"", "label=\"Download all as CSV\"", "<plotly ")
+        for word in ("label=\"Run\"", "label=\"Largest 8\"", "label=\"Save plot…\"", "label=\"Download all as CSV\"", "<plotly ", MULTI_TITLE, MULTI_CAPTION,
+                     "label=\"Compare in plots\"", "label=\"Apply choices\"", "label=\"Stop comparing\"", "Show when comparing")
             @test occursin(word, html)
         end
     end

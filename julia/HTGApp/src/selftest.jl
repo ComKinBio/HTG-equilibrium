@@ -304,6 +304,75 @@ function results_selftest(win, results)
     return results
 end
 
+"""
+A small made-up run saved in `folder`: 300 and 400 °C at 240 and 260 bar, with
+two results at 400 °C (B has more methane and no solid carbon). For this test and the precompile step.
+"""
+function stand_in_run(folder)
+    mkpath(folder)
+    csv(name, rows) = write(joinpath(folder, name), csv_text(DataTable([OrderedDict{String,Any}(r) for r in rows])))
+    points = [("T_C" => T, "P_bar" => P) for P in (240.0, 260.0) for T in (300.0, 400.0)]
+    amount(x) = ("mol_per_mol_C" => 0.04x, "mol_per_kg_dry_feed" => x, "g_per_kg_dry_feed" => 12x, "carbon_mol_per_kg_dry_feed" => x, "molality_mol_per_kg_water" => 0.5)
+    species(point, more=1.0, carbon=8.0) =
+        [[point..., "phase" => phase, "group" => phase, "species" => name, "formula" => "", amount(x)...]
+         for (phase, name, x) in (("gas", "water", 90.0), ("gas", "methane", 10.0 * more), ("aqueous", "methane", 0.5), ("solid", "carbon", carbon))]
+    csv("summary.csv", [[p..., "status" => "solved", "gibbs_J_per_mol_C" => -1.5e5, "gas_carbon_percent" => 60.0] for p in points])
+    csv("species.csv", [row for p in points for row in species(p)])
+    csv("phases.csv", [[p..., "phase" => phase, "mol_per_mol_C" => 0.1, "g_per_kg_dry_feed" => 1.5, "carbon_percent" => 25.0, "gibbs_J_per_mol_C" => 0.5]
+                       for p in points for phase in ("gas", "aqueous", "organic_liquid", "solid")])
+    csv("alternatives.csv", [[row; "result" => label; "gibbs_J_per_mol_C" => gibbs; "n_starts" => n; "start_labels" => starts]
+                             for p in points if p[1][2] == 400.0
+                             for (label, gibbs, n, starts, rows) in (("A", -1.5e5, 3, "lp; random 1; random 2", species(p)),
+                                                                     ("B", -1.5e5 + 120, 1, "random 3", species(p, 1.8, 0.0)))
+                             for row in rows])
+    return folder
+end
+
+# A run with two results at some points: the banner, the dialog, a choice, comparing.
+multi_js(source) = case_js("""
+    const el = m => \$('[data-mark="' + m + '"]');
+    const text = m => (el(m) || {}).textContent || '';
+    const dashed = () => \$\$('[data-mark="results-plot"] .scatterlayer .trace path.js-line').filter(p => /dasharray: *[^;n ]/.test(p.getAttribute('style') || '')).length;
+    M().resultsOp('source', $(JSON.json(source)));
+    M().resultsOp('set', 'kind', 'phases');
+    let t = await waitFor(() => text('results-banner').includes('2 of 4 points ended at more than one result'), 10000);
+    check('More than one result: the banner', t >= 0, text('results-banner').trim());
+    click(el('multi-open'));
+    t = await waitFor(() => \$\$('[data-result]').length === 2 && \$\$('[data-point]').length === 2, 5000);
+    check('More than one result: the dialog', t >= 0, \$\$('[data-point]').map(e => e.innerText.trim()).join(' | ') + '; ' + \$\$('[data-result]').map(e => e.innerText.replace(/\\s+/g, ' ').trim()).join(' | '));
+    click(\$('[data-result="B"] .q-radio'));
+    t = await waitFor(() => el('multi-changed') && !el('multi-apply').disabled, 5000);
+    check('More than one result: B is chosen, not applied yet', t >= 0, text('multi-changed'));
+    click(el('multi-apply'));
+    t = await waitFor(() => !el('multi-dialog') && text('results-banner').includes('except at 1 point'), 10000);
+    check('More than one result: the choice is applied', t >= 0, text('results-banner').trim());
+    const before = dashed();
+    click(el('multi-open'));
+    await waitFor(() => el('multi-compare'), 5000);
+    click(el('multi-compare'));
+    t = await waitFor(() => !el('multi-dialog') && text('results-banner').includes('Comparing results at 1 point in this plot (2 in the run)') && dashed() > before, 10000);
+    check('More than one result: drawn together', t >= 0, text('results-banner').trim() + ' ' + before + ' -> ' + dashed() + ' dashed lines');
+    click(el('multi-stop'));
+    t = await waitFor(() => text('results-banner').includes('ended at more than one result') && dashed() === before, 10000);
+    check('More than one result: Stop comparing', t >= 0, dashed() + ' dashed lines');
+""")
+
+"""Points with more than one result in the window, with a made-up run that is removed again."""
+function multi_selftest(win, results)
+    state = STATE[]
+    folder = joinpath(state.results_dir, "selftest-$(getpid())")
+    made = !isdir(state.results_dir)
+    try
+        stand_in_run(folder)
+        append!(results, run(win, multi_js("saved:$folder")))
+        report!(results, "More than one result: the choice is saved", read_choices(folder) == Dict((400.0, 240.0) => "B"), string(read_choices(folder)))
+    finally
+        rm(folder; recursive=true, force=true)
+        made && isempty(readdir(state.results_dir)) && rm(state.results_dir)
+    end
+    return results
+end
+
 """The Queue tab in the window, after a case was queued from the Case tab and has finished."""
 function queue_selftest(win, results)
     state = STATE[]
@@ -352,7 +421,7 @@ function case_selftest(app, win, results; queue)
         finished = wait_until(() -> !isempty(new_runs()) && all(w -> w["state"] == "idle", status(state.pool)["workers"]); timeout=120)
         report!(results, "Case tab: the queued case runs (5 points, saved below the results folder)", finished,
                 join(new_runs(), ", "))
-        finished && (queue_selftest(win, results); results_selftest(win, results))
+        finished && (queue_selftest(win, results); results_selftest(win, results); multi_selftest(win, results))
     end
     rm(dir; recursive=true, force=true)
     return results

@@ -50,9 +50,9 @@ before `gui`. The launchers start Julia with `--threads=auto` as for `htg run`;
 `--workers N` is capped at the threads Julia has, with a note.
 
 The window opens first (a start-up page, then the app page when the server
-has compiled it). The species data are loaded and the worker pool is started
-in the background; the status line says "Loading the species data" until
-then, and the usual "Workers: ..." after. Closing the window stops the
+has compiled it). The species data are loaded in the background, and the worker
+pool starts when the page is connected; the status line says "Loading the
+species data" until then, and the usual "Workers: ..." after. Closing the window stops the
 workers and the server and prints "Stopped. Finished runs are saved in
 <folder>". Ctrl+C in the terminal does the same.
 
@@ -73,6 +73,7 @@ not installed), one line says why and the app opens in the browser instead.
 | `src/case_tab.jl` | The Case tab on the page: the Vue/Quasar template, the `case_op` event, one editor per page, native Save as, Check in the background | `gui/editor.py` (the NiceGUI part) |
 | `src/queue_tab.jl` | The Queue tab: `queue_view` (worker rows, run cards, logs), the number of workers (`worker_limit`, `apply_workers!`), `cancel_run!`, the template and the `queue_op` event | `gui/queue_tab.py`, `gui/common.py` (`elapsed`) |
 | `src/results_tab.jl` | `ResultsTab`: the whole Results tab without the page (runs, choices, plot, table pages, ZIP, the "Save plot" dialog) | `gui/results_tab.py`, `gui/save_plot.py`, `gui/app.py` (`sources`, `run`, `tables`) |
+| `src/multiple_results.jl` | Points with more than one result: the banner, the dialog's choices (saved in choices.toml), and comparing results in the plots, without the page | `gui/results_tab.py` (that part) |
 | `src/plotly.jl` | `plotly_figure`: a plot description (`PlotSpec` of the core) as a Plotly figure | `plotrender.py` (`render_plotly`) |
 | `src/results_page.jl` | The Results tab on the page: the template, the `results_op` event, following a running run, saving files (native dialog, or a download in the browser) | `gui/results_tab.py`, `gui/save_plot.py` (the NiceGUI parts), `gui/common.py` (`save_bytes`) |
 | `src/page_js.jl` | The JavaScript methods and data of all tabs | – |
@@ -153,6 +154,11 @@ Python app, so both read each other's choices.
   resolution, legend and a preview. A running run is followed. What is
   disabled says why. The numbers come from the core (`Quantities`,
   `PlotBuild`; see the core README).
+- **Points with more than one result** (`multiple_results.jl`): a banner above
+  the plot, and a dialog with the results at each point (Gibbs energy, gas
+  carbon, the starts that found it, the largest differences), the one to use in
+  plots and tables (saved in the run's choices.toml) and the ones to compare.
+  "Compare in plots" draws them together, on screen and in plot files.
 - `parse_numbers`, `format_numbers` and `parse_points` are in the core
   (`HTGEquilibrium/src/number_lists.jl`), with their Python tests.
 
@@ -160,9 +166,12 @@ Python app, so both read each other's choices.
 
 - **Window first, data in the background.** Python loaded the species data
   and started the pool, then opened the window. Here the window opens first
-  (Julia needs ~10 s to load the packages and ~40 s to compile the page
-  without a sysimage, so the user sees something at once), and the data and
-  pool are loaded in a background task. Until they are ready the status line
+  (Julia needs ~8 s to load the packages and ~15 s to compile the rest of the
+  page without a sysimage, so the user sees something at once), and the data are
+  loaded in a background task. The workers start when a page has its form (or
+  after 2 minutes without a page): they first compile the solver, in pieces of
+  up to 30 s, and everything else that still must be compiled waits for such a
+  piece. Until they are ready the status line
   says "Loading the species data" (Python had no such state); if loading
   fails it says "Could not load the species data: <reason>" and the window
   stays open (Python stopped before opening it). `submit` before that throws
@@ -218,9 +227,23 @@ Python app, so both read each other's choices.
   is first used, not at start-up.
 - **Save plot** says which field is wrong when a size or resolution is out of
   range.
-- **More than one result at a point.** The banner is there; the dialog to
-  compare and choose the results is not ported yet (choices made in the Python
-  app are used).
+- **Points with more than one result, the dialog.** The list says which points
+  use another result than A, and "Use A at every point" resets them. The
+  dialog says when choices are not applied yet, and keeps them while you
+  compare (Python forgot them without a word). The largest differences are in the
+  unit and basis chosen in the settings panel (Python: always mol, per kg of
+  total feed if known). It opens at a point that is in the plot.
+- **Points with more than one result, comparing.** A phase or line that only
+  another result has is drawn (Python left a phase out that result A does not
+  have, e.g. an organic liquid only in B, and gave such a line no legend entry).
+  The 8 largest species are the largest in any of the results. The banner
+  counts the points in the plot, says when there are none at this pressure or
+  temperature, and that the map shows one result per point. Only results in the
+  plot are in the legend, which also explains the grey ranges. A fifth result is
+  dashed, not solid like A.
+- **Choosing a result** does not change the colours of the species. If the
+  choice cannot be saved, a message says why and it is still used until the
+  run is read again. Applying choices at 400 points takes 0.1 s.
 - **Placeholders.** Each tab but Case, Queue and Results says "The <Tab> tab is not in the Julia version
   yet. For now, use the Python app (uv run htg gui)."
 - **Fonts.** The page uses the system's sans-serif font (Roboto if it is
@@ -309,9 +332,8 @@ Python app, so both read each other's choices.
   derived numbers); typing has no extra delay (no 300 ms debounce). The
   events of a page are handled in order in a task of their own, so a slow
   first event (compiling while the solver's warm-up runs) does not hold up
-  the page's connection. The form appears a few seconds after the page
-  connects; while the solver's warm-up compiles it can take until the
-  species data are loaded. It shows "Starting the Case tab." until then.
+  the page's connection. The form appears a second or two after the page
+  connects. It shows "Starting the Case tab." until then.
 - **Preferences API.** `settings[key]`, `settings[key] = value`,
   `export_defaults`, `set_export_defaults`; `SettingsKeyError` and
   `SettingsValueError` instead of `KeyError` and `ValueError` (see the core
@@ -325,7 +347,8 @@ Case tab's, 37 the Queue tab's, 86 the Results tab's, 190 the plot files'), 2 mi
 - `worker_summary` against Python's texts; `output_folder`; path resolution.
 - `State`: folders, preferences, `phase_options` and `feed_species` equal to
   Python's, the status line with a pool (a stand-in solver), `submit`.
-- Loading in the background: good data, and a broken data folder.
+- Loading in the background: good data, a broken data folder, and the app closed
+  before the workers start.
 - `gui` options, usage and help; the window check and its messages.
 - The page as served by Genie: no reference to the internet, no Google
   font, no Stipple theme files, the font route, and no `.theme` file written
@@ -358,7 +381,9 @@ Case tab's, 37 the Queue tab's, 86 the Results tab's, 190 the plot files'), 2 mi
   tables (feed fractions, units, bases and species, preferences, the Save plot
   dialog and its files, tables and ZIP, the map without a grid, no points),
   and the list of runs, following a run, damaged files, the Plotly figure, and
-  the sorting and paging of the tables.
+  the sorting and paging of the tables. Points with more than one result: the
+  banner, the dialog, choices applied, saved, read back and removed, comparing
+  in every plot and in a plot file, and choices that cannot be saved.
 - The plot files (`HTGPlotFiles/test`): sizes in mm and pixels, every layout,
   legends and labels that must not overlap or leave the page, ticks, no
   bitmaps in SVG and PDF.
@@ -401,17 +426,20 @@ and more than the limit applied; a run of 4000 points with every worker busy
 (its progress, a worker's point, the Case tab still answers) and its Cancel;
 Results. The Results tab (sessions 1 and 2): that run is shown; then another
 run, its plot, another plot type, a species hidden, the species table, the CSV
-download, and Save plot with its preview and file. The first
+download, and Save plot with its preview and file. Then a small made-up run
+with two results at some points (removed afterwards): the banner, the dialog,
+a choice applied and saved, comparing, and Stop comparing. The first
 session sets the pressure unit to MPa; the second must read it at start-up.
 The third closes the window during the warm-up; its process must end within
 seconds. After each session: exit code 0, no Julia or Electron process left,
 nothing written to the working folder, no error or warning logged, and no
 `htg-*` folder left in the system temp folder.
 
-Result (2026-12-16, Linux, Wayland): 57/57, 56/56 and 11/11 checks passed
+Result (2026-12-17, Linux, Wayland): 64/64, 63/63 and 11/11 checks passed
 (the setting was kept; the queued case ran in both sessions), no process,
 file or log message left, and the third process ended 0.2 s after its window
-closed. With 19 busy workers the Case tab answered in 0.1 to 2.1 s. The `--offline` run (no network at all, loopback only) was last done
+closed. With 19 busy workers the Case tab answered in 0.1 to 2.1 s
+(2026-12-16). The `--offline` run (no network at all, loopback only) was last done
 on 2026-11-24, before the Case tab: the same checks passed then, the page had
 14 resources, all from the app's server, and nothing was blocked.
 
@@ -423,6 +451,16 @@ Run htg gui from a desktop session. Opening the app in the browser instead
 0.2 s later with exit code 0, leaving nothing in the working folder.
 
 ## Measurements
+
+**Now (2026-12-17):** the workers start after the page, and PrecompileTools keeps
+more of the page's code in the package. The window is usable after 23–26 s
+(8 sessions; the version before, on the same day: 54 and 72 s). The warm-up is
+done after 180–197 s, once 242 s (before: 147 and 161 s that day, 178 s the day
+before), so the first results come a little later. During the warm-up, in browser
+mode, opening the Results tab for the first time took 13 s, the dialog for points
+with more than one result 0.4 s. Total PSS 3.17 GB.
+
+**Before that:**
 
 Linux, Intel i7-1370P (20 threads), 30 GB, no sysimage, packages
 precompiled, two sessions of the self-test (time from launch, before
@@ -459,8 +497,6 @@ model stay in memory. With a sysimage (M5) the M0 spike was usable after
 
 - The Case tab: the Species tab's "Add to case" (Python's `add_feed_species`
   and adding products to the open case) comes with the Species tab.
-- The Results tab: the dialog for points with more than one result, and
-  comparing those results in the plots.
 - The tabs: Compare, Species.
 - `htg plot` (with `HTGPlotFiles`).
 - Roboto as a pinned artifact, like the icon font, so the text looks the same

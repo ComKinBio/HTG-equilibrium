@@ -2,7 +2,7 @@
 
 julia_version = "1.12.7"
 manifest_format = "2.0"
-project_hash = "d1fdca9ebb58b8d443a086539e5479d7c09e7320"
+project_hash = "6794b525e5a30d16a3813cd32c9de62b4d08a6b4"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -836,7 +836,7 @@ uuid = "3955a311-db13-416c-9275-1d80ed98e5e9"
 version = "0.11.3"
 
 [[deps.HTGApp]]
-deps = ["Artifacts", "Base64", "Dates", "Electron", "Genie", "HTGEquilibrium", "HTGPlotFiles", "JSON", "Logging", "Printf", "Random", "Sockets", "Stipple", "StipplePlotly", "StippleUI", "ZipArchives"]
+deps = ["Artifacts", "Base64", "Dates", "Electron", "Genie", "HTGEquilibrium", "HTGPlotFiles", "JSON", "Logging", "PrecompileTools", "Printf", "Random", "Sockets", "Stipple", "StipplePlotly", "StippleUI", "ZipArchives"]
 path = "."
 uuid = "0feea1d2-b3b8-43a0-8188-2b0ccfcd8b2f"
 version = "0.1.0"

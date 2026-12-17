@@ -222,6 +222,9 @@ function exit_now(code)
 end
 
 # ---------------------------------------------------------------- run_app
+"""The workers start without a page after this time [s]."""
+const PAGE_WAIT = 120.0
+
 """
     run_app(; results_dir="results", cases_dir="cases", workers=nothing, port=nothing, show=true,
             model_args=Dict(), host="127.0.0.1", browser=false, settings=nothing, warm_up=true,
@@ -239,8 +242,9 @@ then stop the worker pool and the server (Python: `run_app`).
 - `workers`: worker threads (default `default_workers()`).
 - `model_args`: `load_model` arguments ("data_dir", "user_data", ...).
 
-The window opens first; the model is loaded and the pool started in a
-background task, and the status line says when it is ready.
+The window opens first; the model is loaded in a background task. The pool
+starts when a page is connected (or after `PAGE_WAIT` seconds without one), and
+the status line says when it is ready.
 """
 function run_app(; results_dir="results", cases_dir="cases", workers=nothing, port=nothing, show=true,
                  model_args=Dict{String,Any}(), host="127.0.0.1", browser=false, settings=nothing, warm_up=true,
@@ -254,8 +258,12 @@ function run_app(; results_dir="results", cases_dir="cases", workers=nothing, po
     STATE[] = state
     # Compiled now: called during the warm-up, it would wait for the compiling worker.
     precompile(exit_now, (Int,))
-    Threads.@spawn :default load!(state; workers, model_args, warm_up)
-    stopped = Ref(false)
+    stopped = Threads.Atomic{Bool}(false)
+    # The workers compile the solver first, in pieces of up to 30 s that everything else
+    # that still must be compiled waits for. So they start when a page has its form.
+    PAGE_UP[] = false
+    before_pool() = (timedwait(() -> PAGE_UP[] || stopped[], PAGE_WAIT); !stopped[])
+    Threads.@spawn :default load!(state; workers, model_args, warm_up, before_pool)
     function stop()
         stopped[] && return
         stopped[] = true
